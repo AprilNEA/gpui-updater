@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>framework</key>
+	<string>710</string>
+	<key>images</key>
+	<array>
+		<dict>
+			<key>autodiskmount</key>
+			<false/>
+			<key>blockcount</key>
+			<integer>8192</integer>
+			<key>blocksize</key>
+			<integer>512</integer>
+			<key>diskimages2</key>
+			<false/>
+			<key>image-path</key>
+			<string>/System/Library/AssetsV2/com_apple_MobileAsset_PKITrustStore/purpose_auto/6dd55b0d06633a00de6f57ccb910a66a5ba2409a.asset/AssetData/Restore/SECUREPKITRUSTSTOREASSETS_SECUREPKITRUSTSTORE_Cryptex.dmg</string>
+			<key>owner-uid</key>
+			<integer>0</integer>
+			<key>removable</key>
+			<true/>
+			<key>system-entities</key>
+			<array>
+				<dict>
+					<key>content-hint</key>
+					<string></string>
+					<key>dev-entry</key>
+					<string>/dev/disk5</string>
+				</dict>
+				<dict>
+					<key>content-hint</key>
+					<string>EF57347C-0000-11AA-AA11-00306543ECAC</string>
+					<key>dev-entry</key>
+					<string>/dev/disk6</string>
+				</dict>
+				<dict>
+					<key>content-hint</key>
+					<string>41504653-0000-11AA-AA11-00306543ECAC</string>
+					<key>dev-entry</key>
+					<string>/dev/disk6s1</string>
+					<key>mount-point</key>
+					<string>/System/Library/AssetsV2/com_apple_MobileAsset_PKITrustStore/purpose_auto/6dd55b0d06633a00de6f57ccb910a66a5ba2409a.asset/.AssetData</string>
+				</dict>
+			</array>
+			<key>writeable</key>
+			<false/>
+		</dict>
+	</array>
+	<key>revision</key>
+	<string>710</string>
+	<key>vendor</key>
+	<string>Apple</string>
+</dict>
+</plist>
