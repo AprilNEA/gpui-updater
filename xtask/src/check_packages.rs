@@ -28,10 +28,11 @@ const PUBLISHED: [&str; 5] = [
 const REQUIRED_FILES: [&str; 4] = ["src/lib.rs", "README.md", "LICENSE-MIT", "LICENSE-APACHE"];
 
 /// libc 0.2.190 removed Linux `ENOATTR` (deprecated since 0.2.55), which breaks
-/// xattr 0.2.3; registry gpui pulls that in via `gpui_http_client` →
-/// `zed-async-tar`. A fresh resolve picks the newest libc, so consumers with
-/// xattr 0.2 in their graph hold libc here. The hold stops applying on its own
-/// once GPUI's dependency chain moves past xattr 0.2.
+/// xattr 0.2.3; older registry gpui pulled that in via `gpui_http_client` →
+/// `zed-async-tar`, a chain gpui 0.3.0 no longer contains. A fresh resolve
+/// picks the newest libc, so consumers whose graph still contains xattr 0.2
+/// hold libc here. The hold stops applying on its own once a consumer's graph
+/// moves past xattr 0.2.
 const LIBC_HOLD: &str = "0.2.189";
 
 pub fn run(args: &[String]) -> Result<()> {
