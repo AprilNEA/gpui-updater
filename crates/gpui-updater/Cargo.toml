@@ -21,10 +21,10 @@ delta = ["gpui-updater-core/delta"]
 # foreground. GPUI already depends on `futures`.
 futures = { version = "0.3", default-features = false, features = ["std"] }
 gpui-updater-core = { version = "0.4.4", path = "../gpui-updater-core" }
-gpui = { version = "0.2.2", default-features = false }
+gpui = { version = "0.3.0", default-features = false }
 
 [dev-dependencies]
-gpui = { version = "0.2.2", default-features = false, features = ["test-support"] }
+gpui = { version = "0.3.0", default-features = false, features = ["test-support"] }
 tempfile = "3"
 
 [lints]
