@@ -2,7 +2,7 @@
 name = "gpui-updater"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.98"
+rust-version = "1.100"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
