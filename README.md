@@ -33,7 +33,7 @@ the platform artifact, verify it, and swap it into place.
 | Crate | Use it for | Rust |
 | --- | --- | --- |
 | [`gpui-updater-core`][core] | The blocking engine, without GPUI | 1.85 |
-| [`gpui-updater`][adapter] | Apps on registry `gpui` `^0.2.2` | 1.98 |
+| [`gpui-updater`][adapter] | Apps on registry `gpui` `^0.3.0` | 1.100 |
 | [`gpui-updater-pre`][adapter-pre] | Apps on `gpui-pre` `^0.3.4` | 1.98 |
 | [`gpui-updater-sparkle`][sparkle-docs] | Sparkle 2 on macOS, next to either adapter | 1.85 |
 | [`gpui-updater-release`][release-docs] | Release CI: feeds, signatures, Sparkle bundling, deltas; not an app dependency | 1.85 |
@@ -41,7 +41,8 @@ the platform artifact, verify it, and swap it into place.
 The core and the two adapters are alternatives, not dependencies to combine;
 `gpui-updater-sparkle` is additive. Both adapters re-export the entire core
 API, and only the adapters export `Updater`. The Rust versions are tested
-support floors (1.85.0 and 1.98.1), not a claim that older compilers fail.
+support floors (1.85.0, 1.98.1, and 1.100.0), not a claim that older compilers
+fail.
 
 ## Installation
 
@@ -51,7 +52,7 @@ support floors (1.85.0 and 1.98.1), not a claim that older compilers fail.
 gpui-updater-core = "0.4"
 
 # OR official GPUI (Entity<Updater>):
-gpui = "0.2.2"
+gpui = "0.3.0"
 gpui-updater = "0.4"
 
 # OR gpui-pre (keep existing gpui_updater imports via an alias):

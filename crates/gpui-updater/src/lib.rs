@@ -364,7 +364,7 @@ impl Updater {
     }
 }
 
-// Official GPUI 0.2.2's TestPlatform discards restart paths. Keep the handoff
+// The official GPUI TestPlatform discards restart paths. Keep the handoff
 // isolated so its exact path and error/None behavior can be tested safely.
 /// The status after a download that failed with `error`. Cancelling is not a
 /// failure: the update is still there to download.

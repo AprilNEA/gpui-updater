@@ -28,10 +28,11 @@ const PUBLISHED: [&str; 5] = [
 const REQUIRED_FILES: [&str; 4] = ["src/lib.rs", "README.md", "LICENSE-MIT", "LICENSE-APACHE"];
 
 /// libc 0.2.190 removed Linux `ENOATTR` (deprecated since 0.2.55), which breaks
-/// xattr 0.2.3; registry gpui 0.2.2 pulls that in via `gpui_http_client` →
-/// `zed-async-tar`. A fresh resolve picks the newest libc, so consumers with
-/// xattr 0.2 in their graph hold libc here. The hold stops applying on its own
-/// once GPUI's dependency chain moves past xattr 0.2.
+/// xattr 0.2.3; older registry gpui pulled that in via `gpui_http_client` →
+/// `zed-async-tar`, a chain gpui 0.3.0 no longer contains. A fresh resolve
+/// picks the newest libc, so consumers whose graph still contains xattr 0.2
+/// hold libc here. The hold stops applying on its own once a consumer's graph
+/// moves past xattr 0.2.
 const LIBC_HOLD: &str = "0.2.189";
 
 pub fn run(args: &[String]) -> Result<()> {
@@ -212,7 +213,7 @@ fn consumer_manifest(package: &str, version: &str, scratch: &Path) -> String {
             .to_string()
     };
     let gpui = match package {
-        "gpui-updater" => "gpui = { version = \"=0.2.2\", default-features = false }\n",
+        "gpui-updater" => "gpui = { version = \"=0.3.0\", default-features = false }\n",
         "gpui-updater-pre" => {
             "gpui = { package = \"gpui-pre\", version = \"=0.3.4\", default-features = false }\n"
         }
@@ -508,7 +509,7 @@ mod tests {
     fn consumer_manifests_pin_each_adapter_to_its_gpui() {
         let scratch = Path::new("/tmp/scratch");
         let official = consumer_manifest("gpui-updater", "0.1.0", scratch);
-        assert!(official.contains("gpui = { version = \"=0.2.2\", default-features = false }"));
+        assert!(official.contains("gpui = { version = \"=0.3.0\", default-features = false }"));
         assert!(official.contains("path = '/tmp/scratch/gpui-updater-0.1.0'"));
         assert!(
             official
