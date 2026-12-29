@@ -89,6 +89,12 @@ the result is then `SelfUpdate`. Turn the queries off with
   [`ErrorKind::Permission`] before anything is downloaded. Sparkle handles
   this case with its installer, which is one reason to use
   `gpui-updater-sparkle`.
+- **macOS disk images**: the `.dmg` is mounted for the install and for the
+  bundle checks, then detached. `hdiutil` refuses the detach while another
+  process holds the image's disk device open, so a refused detach is retried
+  for about 8 s. An image still attached after that stays attached, and its
+  mount point stays in the temp directory. Both are logged as a `tracing`
+  warning, and the install still succeeds.
 - **Linux app directories**: [`current_install_root`] cannot know that the
   executable belongs to a larger directory, so set
   [`EngineConfig::install_root`] to that directory. The `.tar.gz` may hold

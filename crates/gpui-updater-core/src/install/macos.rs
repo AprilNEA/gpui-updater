@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::Installed;
+use super::{Installed, detach};
 use crate::error::{Error, Result};
 
 /// Walk up from `exe` to the enclosing `*.app` bundle directory.
@@ -93,6 +93,11 @@ fn ensure_disk_image(artifact: &Path) -> Result<()> {
 /// A mounted DMG that detaches itself (and removes its mount point) on drop.
 struct Mount {
     dir: PathBuf,
+    /// The file the image was attached from.
+    dmg: PathBuf,
+    /// The names `hdiutil info` may list that file by. They find the image
+    /// once its mount point no longer does.
+    names: Vec<PathBuf>,
 }
 
 impl Mount {
@@ -116,17 +121,82 @@ impl Mount {
                 String::from_utf8_lossy(&out.stderr).trim()
             )));
         }
-        Ok(Self { dir })
+        Ok(Self {
+            dir,
+            dmg: dmg.to_path_buf(),
+            names: detach::names_of(dmg),
+        })
     }
-}
 
-impl Drop for Mount {
-    fn drop(&mut self) {
+    /// Detach the image, retrying after each of [`detach::PAUSES`] while it
+    /// stays attached. Returns the image's devices from the last listing
+    /// when it is still attached after the last try.
+    ///
+    /// The first try goes by the mount point, which reaches only this
+    /// mount's image. The retries go by the device the latest listing names:
+    /// a refused detach has usually unmounted the volume already, and the
+    /// mount point then no longer reaches the image.
+    fn detach(&self) -> std::result::Result<(), Vec<String>> {
         let _ = Command::new("hdiutil")
             .args(["detach", "-force"])
             .arg(&self.dir)
             .output();
-        let _ = fs::remove_dir_all(&self.dir);
+        let mut retries = detach::Retries::new();
+        loop {
+            let listed = attached_images().map(|all| detach::attached_from(all, &self.names));
+            match retries.next(listed.as_deref()) {
+                detach::Step::Gone => return Ok(()),
+                detach::Step::Stuck => {
+                    return Err(listed
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|image| image.device)
+                        .collect());
+                }
+                detach::Step::ListAgain { detach, after } => {
+                    for device in detach {
+                        // A refusal shows in the next listing.
+                        let _ = Command::new("hdiutil")
+                            .args(["detach", "-force"])
+                            .arg(device)
+                            .output();
+                    }
+                    std::thread::sleep(after);
+                }
+            }
+        }
+    }
+}
+
+/// Every disk image attached now, or `None` when `hdiutil info` fails.
+fn attached_images() -> Option<Vec<detach::AttachedImage>> {
+    let out = Command::new("hdiutil")
+        .args(["info", "-plist"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    detach::parse_info(std::str::from_utf8(&out.stdout).ok()?)
+}
+
+impl Drop for Mount {
+    /// A refused detach leaves the image attached, often with its volume
+    /// already unmounted, so it is retried by device for about 8 s. The mount
+    /// point is removed only once the image is gone; an image that stays
+    /// attached is logged instead.
+    fn drop(&mut self) {
+        match self.detach() {
+            Ok(()) => {
+                let _ = fs::remove_dir(&self.dir);
+            }
+            Err(devices) => tracing::warn!(
+                image = %self.dmg.display(),
+                ?devices,
+                mount_point = %self.dir.display(),
+                "the disk image is still attached after detaching it; keeping its mount point"
+            ),
+        }
     }
 }
 

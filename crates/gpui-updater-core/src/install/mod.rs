@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use crate::error::Result;
 
+#[cfg(any(target_os = "macos", test))]
+mod detach;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
