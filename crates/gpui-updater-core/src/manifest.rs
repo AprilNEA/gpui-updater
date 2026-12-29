@@ -36,7 +36,7 @@ pub type Extra = serde_json::Map<String, serde_json::Value>;
 /// Required fields are `version` and `assets`. The other top-level fields
 /// describe the release for people and for tooling; the engine reads
 /// `schema_version`, `version`, `notes`, `localized_notes`, `notes_url`, and
-/// `expires`.
+/// `expires`, and `app_id` and `channel` when the source asks for one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Manifest {
@@ -260,7 +260,7 @@ impl ManifestDelta {
     }
 }
 
-/// Descriptive fields that no install depends on. Before they had a type, any
+/// Fields the manifest is valid without. Before they had a type, any
 /// JSON value was ignored, so a value of the wrong type still reads as absent
 /// instead of failing the whole manifest.
 fn lenient<'de, D, T>(deserializer: D) -> Result<T, D::Error>

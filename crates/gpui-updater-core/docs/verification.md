@@ -139,6 +139,15 @@ Re-sign the manifest on a schedule shorter than its lifetime, for example
 weekly with a two-week `expires`. Rollback is never possible: `check()`
 offers only versions newer than the running one.
 
+A signature does not say which channel a manifest is for. Whoever controls the
+host could serve the signed manifest of a beta at the stable URL, or that of
+another app signed with the same key. Name what the app expects with
+[`channel`](crate::StaticManifestSource::channel) and
+[`app_id`](crate::StaticManifestSource::app_id): `check()` then fails with
+[`Error::ManifestMismatch`] on any other manifest, and on one that lacks the
+field. `gpui-updater-release manifest` writes `channel` (default `stable`) and,
+with `--app-id`, `app_id`.
+
 [`UpdateEngine`]: crate::UpdateEngine
 [`UpdateEngine::install`]: crate::UpdateEngine::install
 [`UpdateEngine::download`]: crate::UpdateEngine::download
@@ -157,6 +166,7 @@ offers only versions newer than the running one.
 [`CodeSigning::Off`]: crate::CodeSigning::Off
 [`Error::Payload`]: crate::Error::Payload
 [`Error::ManifestExpired`]: crate::Error::ManifestExpired
+[`Error::ManifestMismatch`]: crate::Error::ManifestMismatch
 [`ErrorKind::Verification`]: crate::ErrorKind::Verification
 [`Verification::BestEffort`]: crate::Verification::BestEffort
 [`StaticManifestSource`]: crate::StaticManifestSource

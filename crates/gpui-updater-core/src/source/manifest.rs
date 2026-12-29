@@ -24,8 +24,7 @@ use crate::release::{
 ///
 /// The manifest describes one latest release and a flat list of downloadable
 /// assets. Unknown fields are ignored, so producers can include additional
-/// metadata such as `app_id`, `channel`, or platform-specific
-/// compatibility fields.
+/// metadata such as platform-specific compatibility fields.
 ///
 /// Required manifest fields are `version` and `assets`; required asset fields
 /// are `name` and `url`.
@@ -70,6 +69,10 @@ pub struct StaticManifestSource {
     arch: Option<String>,
     /// Optional exact match against the asset's `format` field.
     format: Option<String>,
+    /// The `app_id` the manifest must have.
+    app_id: Option<String>,
+    /// The `channel` the manifest must have.
+    channel: Option<String>,
     /// Base64 minisign keys the manifest must be signed by; empty means the
     /// manifest is not verified.
     keys: Vec<String>,
@@ -89,6 +92,8 @@ impl StaticManifestSource {
             os: None,
             arch: None,
             format: None,
+            app_id: None,
+            channel: None,
             keys: Vec::new(),
             signature_url: None,
             http: HttpOptions::new(),
@@ -107,6 +112,27 @@ impl StaticManifestSource {
     #[must_use]
     pub fn minisign_public_key(mut self, key: impl Into<String>) -> Self {
         self.keys.push(key.into());
+        self
+    }
+
+    /// Require the manifest's `app_id` to be `app_id`. Use it with
+    /// [`minisign_public_key`](Self::minisign_public_key) when several apps
+    /// share a signing key: otherwise whoever controls the host can offer one
+    /// app's signed manifest to the users of another.
+    #[must_use]
+    pub fn app_id(mut self, app_id: impl Into<String>) -> Self {
+        self.app_id = Some(app_id.into());
+        self
+    }
+
+    /// Require the manifest's `channel` to be `channel`, such as `stable`. Use
+    /// it with [`minisign_public_key`](Self::minisign_public_key): otherwise
+    /// whoever controls the host can offer the signed manifest of a beta to
+    /// everyone. This does not choose the manifest; give each channel its own
+    /// URL.
+    #[must_use]
+    pub fn channel(mut self, channel: impl Into<String>) -> Self {
+        self.channel = Some(channel.into());
         self
     }
 
@@ -175,6 +201,8 @@ impl UpdateSource for StaticManifestSource {
     fn fetch_latest(&self) -> Result<Release> {
         let manifest = self.fetch_manifest()?;
         validate_schema_version(&manifest)?;
+        require("app_id", self.app_id.as_ref(), manifest.app_id.as_ref())?;
+        require("channel", self.channel.as_ref(), manifest.channel.as_ref())?;
         if let Some(expires) = manifest.expires.as_deref().filter(|s| !s.trim().is_empty()) {
             trust::check_expiry(expires, SystemTime::now())?;
         }
@@ -317,6 +345,19 @@ fn select_asset<'a>(
     selector: AssetSelector<'_>,
 ) -> Option<&'a ManifestAsset> {
     assets.iter().find(|a| asset_matches(a, selector))
+}
+
+/// Reject a manifest whose `field` is not `expected`, if the source asked for a
+/// value. A manifest without the field is rejected too.
+fn require(field: &'static str, expected: Option<&String>, found: Option<&String>) -> Result<()> {
+    match expected {
+        Some(expected) if found != Some(expected) => Err(Error::ManifestMismatch {
+            field,
+            expected: expected.clone(),
+            found: found.cloned(),
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// Reject a schema version this crate does not understand.

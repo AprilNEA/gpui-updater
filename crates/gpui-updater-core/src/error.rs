@@ -65,6 +65,17 @@ pub enum Error {
         /// The manifest's `expires` value.
         expires: String,
     },
+    /// The release manifest is for another app or channel than the source
+    /// asked for, so it may have been put in the right one's place.
+    #[error("release manifest has {field} {found:?}, expected {expected:?}")]
+    ManifestMismatch {
+        /// The manifest field, `app_id` or `channel`.
+        field: &'static str,
+        /// The value the source asked for.
+        expected: String,
+        /// The manifest's value, if any.
+        found: Option<String>,
+    },
     /// Installing the downloaded update failed.
     #[error("install failed: {0}")]
     Install(String),
@@ -112,7 +123,8 @@ impl Error {
             | Self::Signature(_)
             | Self::VerificationRequired(_)
             | Self::Payload(_)
-            | Self::ManifestExpired { .. } => ErrorKind::Verification,
+            | Self::ManifestExpired { .. }
+            | Self::ManifestMismatch { .. } => ErrorKind::Verification,
             Self::Install(_) => ErrorKind::Install,
             Self::Location(_) => ErrorKind::Location,
             Self::Permission(_) => ErrorKind::Permission,

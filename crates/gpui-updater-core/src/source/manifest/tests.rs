@@ -287,6 +287,41 @@ fn rejects_an_expired_manifest() {
 }
 
 #[test]
+fn takes_only_the_manifest_of_the_app_and_channel_asked_for() {
+    let manifest = |fields: &str| {
+        manifest_json(None)
+            .replacen('{', &format!("{{{fields}"), 1)
+            .into_bytes()
+    };
+    let base = serve(vec![
+        (
+            "/latest.json",
+            manifest(r#""app_id":"org.example.App","channel":"stable","#),
+        ),
+        ("/bare/latest.json", manifest("")),
+    ]);
+    let unnamed_base = format!("{base}/bare");
+    let mismatch = |source: StaticManifestSource| match source.fetch_latest() {
+        Err(Error::ManifestMismatch { field, found, .. }) => (field, found),
+        other => panic!("expected a mismatch, got {other:?}"),
+    };
+
+    let both = source(&base, &[])
+        .app_id("org.example.App")
+        .channel("stable");
+    both.fetch_latest().unwrap();
+    source(&unnamed_base, &[]).fetch_latest().unwrap();
+
+    let beta = source(&base, &[]).channel("beta");
+    assert_eq!(mismatch(beta), ("channel", Some("stable".into())));
+    let other = source(&base, &[]).app_id("org.example.Other");
+    assert_eq!(mismatch(other), ("app_id", Some("org.example.App".into())));
+    // A manifest that does not say is not taken either.
+    let unnamed = source(&unnamed_base, &[]).channel("stable");
+    assert_eq!(mismatch(unnamed), ("channel", None));
+}
+
+#[test]
 fn maps_the_publication_time_and_release_page() {
     use std::time::{Duration, UNIX_EPOCH};
     let body = r#"{"version":"1.2.0","published_at":"2026-10-11T12:34:56Z",
