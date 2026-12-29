@@ -128,18 +128,14 @@ pub(super) fn product_version_from_plist(xml: &str) -> Option<Version> {
 /// Whether this process can run arm64 code: natively, or — for an `x86_64`
 /// build on Apple silicon under Rosetta — after relaunching natively.
 pub(super) fn supports_arm64() -> bool {
-    if cfg!(target_arch = "aarch64") {
-        return true;
-    }
     #[cfg(target_os = "macos")]
-    {
+    let on_apple_silicon = || {
         std::process::Command::new("/usr/sbin/sysctl")
             .args(["-n", "hw.optional.arm64"])
             .output()
             .is_ok_and(|out| out.status.success() && out.stdout.trim_ascii() == b"1")
-    }
+    };
     #[cfg(not(target_os = "macos"))]
-    {
-        false
-    }
+    let on_apple_silicon = || false;
+    cfg!(target_arch = "aarch64") || on_apple_silicon()
 }
