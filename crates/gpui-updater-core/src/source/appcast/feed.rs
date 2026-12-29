@@ -1,6 +1,8 @@
 //! Parsing a Sparkle appcast (RSS 2.0 with the `sparkle:` namespace) into
 //! plain data. Selection rules live in the parent module.
 
+use std::collections::BTreeMap;
+
 use roxmltree::{Document, Node};
 
 use crate::error::{Error, Result};
@@ -11,6 +13,9 @@ pub(super) const SPARKLE_NS: &str = "http://www.andymatuschak.org/xml-namespaces
 /// The XML namespace for gpui-updater's own appcast extensions (currently the
 /// `sha256` enclosure attribute). Sparkle ignores attributes it does not know.
 pub(super) const GPUI_UPDATER_NS: &str = "https://github.com/AprilNEA/gpui-updater";
+
+/// The namespace of `xml:lang`.
+const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 
 /// One `<item>` of the feed.
 #[derive(Debug, Default)]
@@ -23,8 +28,10 @@ pub(super) struct Item {
     /// Lowercased entries of `sparkle:hardwareRequirements` (e.g. `arm64`).
     pub(super) hardware_requirements: Vec<String>,
     pub(super) informational: bool,
-    pub(super) description: Option<String>,
-    pub(super) release_notes_link: Option<String>,
+    /// The `<description>`, or else the `sparkle:releaseNotesLink`.
+    pub(super) notes: Option<String>,
+    /// The same for each `xml:lang`.
+    pub(super) localized_notes: BTreeMap<String, String>,
     /// The RSS `<pubDate>`, an RFC 2822 date-time.
     pub(super) pub_date: Option<String>,
     /// The RSS `<link>`: a web page about the release.
@@ -78,6 +85,8 @@ fn is_rss(node: Node<'_, '_>, name: &str) -> bool {
 
 fn parse_item(node: Node<'_, '_>) -> Item {
     let mut item = Item::default();
+    let mut descriptions = Vec::new();
+    let mut links = Vec::new();
     for child in node.children().filter(Node::is_element) {
         let tag = child.tag_name();
         match (tag.namespace(), tag.name()) {
@@ -102,21 +111,38 @@ fn parse_item(node: Node<'_, '_>) -> Item {
                     .unwrap_or_default();
             }
             (Some(SPARKLE_NS), "informationalUpdate") => item.informational = true,
-            (Some(SPARKLE_NS), "releaseNotesLink") => {
-                // Localized feeds repeat the link per `xml:lang`; keep the first.
-                if item.release_notes_link.is_none() {
-                    item.release_notes_link = text(child);
-                }
-            }
+            (Some(SPARKLE_NS), "releaseNotesLink") => links.extend(localized_text(child)),
             (Some(SPARKLE_NS), _) => {}
-            (_, "description") => item.description = text(child),
+            (_, "description") => descriptions.extend(localized_text(child)),
             (None, "pubDate") => item.pub_date = text(child),
             (None, "link") => item.link = text(child),
             (_, "enclosure") => item.enclosures.extend(parse_enclosure(child)),
             _ => {}
         }
     }
+    item.notes = default_text(&descriptions).or(default_text(&links));
+    // A description replaces the link in the same language.
+    item.localized_notes = links
+        .into_iter()
+        .chain(descriptions)
+        .filter_map(|(lang, text)| Some((lang?, text)))
+        .collect();
     item
+}
+
+/// The element's `xml:lang`, if any, and its text.
+fn localized_text(node: Node<'_, '_>) -> Option<(Option<String>, String)> {
+    Some((attribute(node, XML_NS, "lang"), text(node)?))
+}
+
+/// Among an element's translations, the one without a language, or else the
+/// first.
+fn default_text(translations: &[(Option<String>, String)]) -> Option<String> {
+    translations
+        .iter()
+        .find(|(lang, _)| lang.is_none())
+        .or(translations.first())
+        .map(|(_, text)| text.clone())
 }
 
 fn parse_enclosure(node: Node<'_, '_>) -> Option<Enclosure> {

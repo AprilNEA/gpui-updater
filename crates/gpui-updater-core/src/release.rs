@@ -1,5 +1,6 @@
 //! Release metadata shared across update sources.
 
+use std::collections::BTreeMap;
 use std::time::SystemTime;
 
 use semver::Version;
@@ -48,6 +49,9 @@ pub struct Release {
     pub version: Version,
     /// Human-readable release notes / changelog, when provided.
     pub notes: Option<String>,
+    /// `notes` in specific languages, by BCP 47 tag such as `zh-TW`. Pick one
+    /// with [`notes_for`](Self::notes_for).
+    pub localized_notes: BTreeMap<String, String>,
     /// The platform artifact to download and install.
     pub asset: Asset,
     /// Inline detached minisign signature for `asset`, when published.
@@ -81,6 +85,7 @@ impl Release {
         Self {
             version,
             notes: None,
+            localized_notes: BTreeMap::new(),
             asset,
             signature: None,
             signature_url: None,
@@ -97,6 +102,39 @@ impl Release {
     pub fn with_notes(mut self, notes: impl Into<String>) -> Self {
         self.notes = Some(notes.into());
         self
+    }
+
+    /// Attach the release notes in the language `locale`, a BCP 47 tag. Call
+    /// again for each language.
+    #[must_use]
+    pub fn with_localized_notes(
+        mut self,
+        locale: impl Into<String>,
+        notes: impl Into<String>,
+    ) -> Self {
+        self.localized_notes.insert(locale.into(), notes.into());
+        self
+    }
+
+    /// The release notes for a user who reads `locale`, a BCP 47 tag such as
+    /// `zh-Hant-TW`: those in that language, or else those for each shorter tag
+    /// in turn (`zh-Hant`, then `zh`), or else [`notes`](Self::notes). Case does
+    /// not matter, and `_` reads as `-`.
+    #[must_use]
+    pub fn notes_for(&self, locale: &str) -> Option<&str> {
+        let locale = locale.replace('_', "-");
+        let mut tag = Some(locale.as_str());
+        while let Some(wanted) = tag {
+            let found = self
+                .localized_notes
+                .iter()
+                .find(|(tag, _)| tag.replace('_', "-").eq_ignore_ascii_case(wanted));
+            if let Some((_, notes)) = found {
+                return Some(notes);
+            }
+            tag = wanted.rsplit_once('-').map(|(shorter, _)| shorter);
+        }
+        self.notes.as_deref()
     }
 
     /// Attach the expected hex SHA-256 of the asset (stored lowercase).
@@ -322,6 +360,31 @@ mod tests {
     fn lenient_parse_rejects_what_it_cannot_order() {
         for bad in ["", "1.2.3.4", "1..2", "build 42", "1.2b", "latest"] {
             assert!(parse_version_lenient(bad).is_err(), "{bad:?} should fail");
+        }
+    }
+
+    #[test]
+    fn notes_fall_back_one_subtag_at_a_time() {
+        let release = Release::new(
+            Version::new(1, 0, 0),
+            Asset::new("app.dmg", "https://example.test/app.dmg", 0),
+        )
+        .with_notes("default")
+        .with_localized_notes("zh-Hant", "traditional")
+        .with_localized_notes("zh", "chinese")
+        .with_localized_notes("pt_BR", "brazilian");
+        for (locale, notes) in [
+            ("zh-Hant-TW", "traditional"),
+            ("zh_hant", "traditional"),
+            ("zh-Hans-CN", "chinese"),
+            ("pt-br", "brazilian"),
+            // Not the notes of a sibling region, nor of a tag that only
+            // starts the same.
+            ("pt-PT", "default"),
+            ("zha", "default"),
+            ("", "default"),
+        ] {
+            assert_eq!(release.notes_for(locale), Some(notes), "{locale:?}");
         }
     }
 

@@ -124,6 +124,7 @@ ignored.
   "expires": "2026-06-15T12:00:00Z",
   "release_url": "https://example.com/releases/v1.2.3",
   "notes": "Markdown release notes.",
+  "localized_notes": { "zh-TW": "Markdown 版本說明。" },
   "assets": [
     {
       "name": "App-1.2.3-macos-arm64.dmg",
@@ -147,6 +148,7 @@ ignored.
 | `signature` | An inline minisign signature. Used instead of `signature_url` when both are present. |
 | `signature_url` | A detached minisign signature file. |
 | `ed25519_signature` | A base64 Ed25519 signature, as Sparkle's `sign_update` prints it. |
+| `localized_notes` | `notes` in specific languages, by BCP 47 tag; [`Release::notes_for`] picks one. |
 | `expires` | Matters only for a signed manifest: after this time, the check fails. |
 | `published_at` (RFC 3339), `release_url` | Fill [`Release::published_at`] and [`Release::release_url`]. |
 | `deltas` | Binary deltas from older versions; see [`StaticManifestSource`]. |
@@ -225,6 +227,9 @@ let engine = UpdateEngine::new(
   and `sparkle:informationalUpdate` are honoured. Enclosures are matched on
   `sparkle:os`: `macos` when absent, WinSparkle's `windows-x64` and others on
   Windows, and `linux-x64`, `linux-arm64`, or `linux` on Linux.
+- **Release notes**: the `<description>`, or else the
+  `sparkle:releaseNotesLink`. When either repeats with `xml:lang`,
+  [`Release::notes_for`] picks the user's language.
 - **Display fields**: the item's `<pubDate>` (RFC 2822) becomes
   [`Release::published_at`], and its `<link>` becomes
   [`Release::release_url`] when it is an `http(s)` URL.
@@ -275,5 +280,6 @@ values or the proxy URL.
 
 [`HttpOptions`]: crate::HttpOptions
 [`EngineConfig::http`]: crate::EngineConfig::http
+[`Release::notes_for`]: crate::Release::notes_for
 [`Release::published_at`]: crate::Release::published_at
 [`Release::release_url`]: crate::Release::release_url

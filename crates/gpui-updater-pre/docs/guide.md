@@ -63,7 +63,8 @@ to tell the user before offering the download. The [`install`] module
 describes the checks and the platform install strategies.
 
 A check that finds no newer release, or fails, keeps the previous
-[`Updater::available`] release.
+[`Updater::available`] release. Show its notes with [`Release::notes_for`],
+which picks the user's language when the source publishes several.
 
 # Installing when the app quits
 

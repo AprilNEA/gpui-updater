@@ -107,6 +107,26 @@ fn falls_back_to_the_release_notes_link() {
 }
 
 #[test]
+fn reads_the_notes_of_each_language() {
+    let xml = feed_of(&item(
+        "1.0.0",
+        r#"<description xml:lang="de">Neu</description>
+           <description>New</description>
+           <sparkle:releaseNotesLink xml:lang="de">https://example.test/de.html</sparkle:releaseNotesLink>
+           <sparkle:releaseNotesLink xml:lang="fr">https://example.test/fr.html</sparkle:releaseNotesLink>"#,
+        "",
+    ));
+    let release = pick(&mac_source(), &xml, &host(None, true)).unwrap();
+    assert_eq!(release.notes.as_deref(), Some("New"));
+    assert_eq!(release.notes_for("de-AT"), Some("Neu"));
+    assert_eq!(
+        release.notes_for("fr"),
+        Some("https://example.test/fr.html")
+    );
+    assert_eq!(release.notes_for("ja"), Some("New"));
+}
+
+#[test]
 fn skips_informational_items_and_unlisted_channels() {
     let xml = feed_of(&format!(
         "{}{}{}",

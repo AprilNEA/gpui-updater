@@ -218,6 +218,7 @@ fn the_core_source_reads_what_the_builder_writes() {
     let manifest = base()
         .signatures(SignaturePolicy::IfPresent)
         .notes("Fixes")
+        .localized_notes("zh-TW", "修復")
         .extra("x_build", serde_json::json!(42))
         .scan_dir(dir.path())
         .unwrap()
@@ -238,6 +239,7 @@ fn the_core_source_reads_what_the_builder_writes() {
         .unwrap();
     assert_eq!(release.version, Version::new(0, 8, 14));
     assert_eq!(release.notes.as_deref(), Some("Fixes"));
+    assert_eq!(release.notes_for("zh-TW"), Some("修復"));
     assert_eq!(release.asset.name, "OpenLogi-v0.8.14-macos-arm64.dmg");
     assert!(release.signature_url.is_some());
     // The core skips the delta whose `from` is not a version.

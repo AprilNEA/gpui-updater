@@ -203,6 +203,9 @@ pub struct AppcastItem {
     pub full_release_notes_link: Option<String>,
     /// `<description>`: notes embedded in the feed.
     pub notes: Option<ReleaseNotes>,
+    /// `<description xml:lang="…">`: `notes` in specific languages, by BCP 47
+    /// tag. Sparkle shows the first description, `notes`, to everyone else.
+    pub localized_notes: Vec<(String, ReleaseNotes)>,
     /// The full download.
     pub enclosure: Enclosure,
     /// Deltas from older versions, under `<sparkle:deltas>`.
@@ -234,6 +237,7 @@ impl AppcastItem {
             release_notes_link: None,
             full_release_notes_link: None,
             notes: None,
+            localized_notes: Vec::new(),
             enclosure,
             deltas: Vec::new(),
             extra_xml: Vec::new(),
@@ -356,6 +360,13 @@ impl AppcastItem {
     #[must_use]
     pub fn notes(mut self, notes: ReleaseNotes) -> Self {
         self.notes = Some(notes);
+        self
+    }
+
+    /// Embed release notes in the language `locale`, a BCP 47 tag.
+    #[must_use]
+    pub fn localized_notes(mut self, locale: impl Into<String>, notes: ReleaseNotes) -> Self {
+        self.localized_notes.push((locale.into(), notes));
         self
     }
 
@@ -482,7 +493,10 @@ impl AppcastItem {
             "sparkle:fullReleaseNotesLink",
             self.full_release_notes_link.as_ref(),
         );
-        if let Some(notes) = &self.notes {
+        let translations = self.localized_notes.iter().map(|(l, n)| (Some(l), n));
+        let notes = self.notes.iter().map(|notes| (None, notes));
+        for (locale, notes) in notes.chain(translations) {
+            let lang = locale.map_or_else(String::new, |l| format!(" xml:lang=\"{}\"", escape(l)));
             let (format, text) = match notes {
                 ReleaseNotes::Markdown(t) => (Some("markdown"), t),
                 ReleaseNotes::Html(t) => (None, t),
@@ -491,7 +505,7 @@ impl AppcastItem {
             let format = format.map_or_else(String::new, |f| format!(" sparkle:format=\"{f}\""));
             let _ = writeln!(
                 out,
-                "      <description{format}>{}</description>",
+                "      <description{lang}{format}>{}</description>",
                 cdata(text)
             );
         }

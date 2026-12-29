@@ -201,6 +201,7 @@ impl UpdateSource for StaticManifestSource {
                 .notes
                 .filter(|s| !s.trim().is_empty())
                 .or(manifest.notes_url),
+            localized_notes: manifest.localized_notes,
             asset: Asset {
                 name: main.name.clone(),
                 url: main.url.clone(),

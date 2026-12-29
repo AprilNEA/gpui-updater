@@ -251,7 +251,8 @@ impl AppcastSource {
             version,
             Asset::new(asset_name(&enclosure.url), enclosure.url, enclosure.length),
         );
-        release.notes = item.description.or(item.release_notes_link);
+        release.notes = item.notes;
+        release.localized_notes = item.localized_notes;
         release.ed25519_signature = enclosure.ed_signature;
         release.sha256 = enclosure.sha256;
         release.published_at = item.pub_date.as_deref().and_then(dates::rfc2822);

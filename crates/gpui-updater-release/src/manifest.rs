@@ -229,6 +229,16 @@ impl ManifestBuilder {
         self
     }
 
+    /// Add release notes in the language `locale`, a BCP 47 tag, to
+    /// `localized_notes`.
+    #[must_use]
+    pub fn localized_notes(mut self, locale: impl Into<String>, notes: impl Into<String>) -> Self {
+        self.manifest
+            .localized_notes
+            .insert(locale.into(), notes.into());
+        self
+    }
+
     /// Set `notes_url`.
     #[must_use]
     pub fn notes_url(mut self, url: impl Into<String>) -> Self {

@@ -163,10 +163,11 @@ fn round_trips_unknown_fields_and_skips_empty_ones() {
 fn descriptive_fields_of_the_wrong_type_read_as_absent() {
     // Before these fields had a type they were ignored, so a non-string value
     // must not fail the whole manifest.
-    let json = r#"{"version":"1.0.0","channel":3,"app_id":null,"assets":[{"name":"a","url":"https://e/a","minimum_os_version":13.0}]}"#;
+    let json = r#"{"version":"1.0.0","channel":3,"app_id":null,"localized_notes":["x"],"assets":[{"name":"a","url":"https://e/a","minimum_os_version":13.0}]}"#;
     let manifest: Manifest = serde_json::from_str(json).unwrap();
     assert_eq!(manifest.channel, None);
     assert_eq!(manifest.app_id, None);
+    assert!(manifest.localized_notes.is_empty());
     assert_eq!(manifest.assets[0].minimum_os_version, None);
 }
 

@@ -69,6 +69,7 @@ fn renders_every_option_and_the_deltas() {
         .informational(Informational::Below(vec!["0.5.0".into(), "0.6.0".into()]))
         .phased_rollout_interval(86_400)
         .release_notes_link("https://e/notes?a=1&b=2")
+        .localized_notes("de", ReleaseNotes::PlainText("Neu".into()))
         .delta(
             DeltaEnclosure::new("https://e/d.delta", "0.8.13", 1_731_598)
                 .old_sparkle(Some(1_234), Some("de,fr".into())),
@@ -86,6 +87,19 @@ fn renders_every_option_and_the_deltas() {
             .unwrap()
     };
     assert_eq!(find("channel").text(), Some("beta"));
+    let descriptions: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.tag_name().name() == "description")
+        .filter(|n| n.parent().unwrap().tag_name().name() == "item")
+        .map(|n| {
+            let lang = n.attribute(("http://www.w3.org/XML/1998/namespace", "lang"));
+            (lang, n.attribute((ns, "format")))
+        })
+        .collect();
+    assert_eq!(
+        descriptions,
+        [(None, Some("markdown")), (Some("de"), Some("plain-text"))]
+    );
     assert_eq!(
         find("criticalUpdate").attribute((ns, "version")),
         Some("0.8.12")

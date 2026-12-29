@@ -1,5 +1,7 @@
 //! [`UpdateSource`] backed by the GitHub Releases API.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 use super::{UpdateSource, dates};
@@ -211,6 +213,7 @@ impl UpdateSource for GitHubSource {
                 .clone()
                 .filter(|s| !s.trim().is_empty())
                 .or_else(|| release.name.clone()),
+            localized_notes: BTreeMap::new(),
             asset: Asset {
                 name: main.name.clone(),
                 url: main.browser_download_url.clone(),

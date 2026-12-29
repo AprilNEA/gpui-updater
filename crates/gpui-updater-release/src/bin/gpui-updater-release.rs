@@ -126,6 +126,11 @@ struct ManifestArgs {
     /// File with the release notes, embedded as `notes`.
     #[arg(long)]
     notes_file: Option<PathBuf>,
+    /// File with the release notes in one language, as `tag=file`
+    /// (repeatable), for example `zh-TW=notes.zh-TW.md`; embedded in
+    /// `localized_notes`.
+    #[arg(long, value_parser = key_value, requires = "notes_file")]
+    localized_notes_file: Vec<(String, String)>,
     /// `notes_url`.
     #[arg(long)]
     notes_url: Option<String>,
@@ -178,6 +183,17 @@ enum NotesFormat {
     Markdown,
     Html,
     PlainText,
+}
+
+impl NotesFormat {
+    fn read(self, path: &Path) -> Result<ReleaseNotes> {
+        let text = read(path)?;
+        Ok(match self {
+            Self::Markdown => ReleaseNotes::Markdown(text),
+            Self::Html => ReleaseNotes::Html(text),
+            Self::PlainText => ReleaseNotes::PlainText(text),
+        })
+    }
 }
 
 #[derive(Args)]
@@ -244,7 +260,12 @@ struct AppcastArgs {
     /// File with release notes to embed.
     #[arg(long)]
     notes_file: Option<PathBuf>,
-    /// Format of `--notes-file`.
+    /// File with the release notes in one language, as `tag=file`
+    /// (repeatable), for example `zh-TW=notes.zh-TW.md`; embedded as
+    /// `<description xml:lang="…">`.
+    #[arg(long, value_parser = key_value, requires = "notes_file")]
+    localized_notes_file: Vec<(String, String)>,
+    /// Format of `--notes-file` and `--localized-notes-file`.
     #[arg(long, value_enum, default_value = "markdown")]
     notes_format: NotesFormat,
     /// `sparkle:channel`.
@@ -619,6 +640,9 @@ fn manifest(args: &ManifestArgs) -> Result {
     if let Some(path) = &args.notes_file {
         builder = builder.notes(read(path)?);
     }
+    for (locale, path) in &args.localized_notes_file {
+        builder = builder.localized_notes(locale, read(Path::new(path))?);
+    }
     if let Some(v) = &args.notes_url {
         builder = builder.notes_url(v);
     }
@@ -676,16 +700,13 @@ fn appcast(args: &AppcastArgs) -> Result {
     if let Some(public) = &args.public_key {
         key.expect_public_key(public)?;
     }
-    let notes = args
-        .notes_file
-        .as_deref()
-        .map(read)
-        .transpose()?
-        .map(|text| match args.notes_format {
-            NotesFormat::Markdown => ReleaseNotes::Markdown(text),
-            NotesFormat::Html => ReleaseNotes::Html(text),
-            NotesFormat::PlainText => ReleaseNotes::PlainText(text),
-        });
+    let read_notes = |path: &Path| args.notes_format.read(path);
+    let notes = args.notes_file.as_deref().map(read_notes).transpose()?;
+    let localized_notes = args
+        .localized_notes_file
+        .iter()
+        .map(|(locale, path)| Ok((locale, read_notes(Path::new(path))?)))
+        .collect::<Result<Vec<_>>>()?;
     let archives = macos_archives(args)?;
     let deltas = if args.no_deltas {
         Vec::new()
@@ -720,6 +741,9 @@ fn appcast(args: &AppcastArgs) -> Result {
         }
         if let Some(notes) = &notes {
             item = item.notes(notes.clone());
+        }
+        for (locale, notes) in &localized_notes {
+            item = item.localized_notes(*locale, notes.clone());
         }
         if let Some(channel) = &args.sparkle_channel {
             item = item.channel(channel);

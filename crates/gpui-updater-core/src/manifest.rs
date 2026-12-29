@@ -20,6 +20,9 @@
 //! assert_eq!(back.assets[0].arch.as_deref(), Some("arm64"));
 //! ```
 
+use std::collections::BTreeMap;
+
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// The manifest schema version this crate reads and writes.
@@ -32,7 +35,8 @@ pub type Extra = serde_json::Map<String, serde_json::Value>;
 ///
 /// Required fields are `version` and `assets`. The other top-level fields
 /// describe the release for people and for tooling; the engine reads
-/// `schema_version`, `version`, `notes`, `notes_url`, and `expires`.
+/// `schema_version`, `version`, `notes`, `localized_notes`, `notes_url`, and
+/// `expires`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Manifest {
@@ -82,6 +86,13 @@ pub struct Manifest {
     /// Release notes text, shown in preference to `notes_url`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// `notes` in specific languages, by BCP 47 tag such as `zh-TW`.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub localized_notes: BTreeMap<String, String>,
     /// Link to the release notes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes_url: Option<String>,
@@ -106,6 +117,7 @@ impl Manifest {
             expires: None,
             release_url: None,
             notes: None,
+            localized_notes: BTreeMap::new(),
             notes_url: None,
             assets: Vec::new(),
             extra: Extra::new(),
@@ -248,12 +260,14 @@ impl ManifestDelta {
     }
 }
 
-/// Descriptive fields that the engine never reads. Before they had a type, any
+/// Descriptive fields that no install depends on. Before they had a type, any
 /// JSON value was ignored, so a value of the wrong type still reads as absent
 /// instead of failing the whole manifest.
-fn lenient<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
-    Ok(match serde_json::Value::deserialize(deserializer)? {
-        serde_json::Value::String(s) => Some(s),
-        _ => None,
-    })
+fn lenient<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
