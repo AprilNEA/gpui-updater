@@ -4,6 +4,16 @@ Each section lists the breaking changes of one release and what to change in
 your app. The [API documentation](https://docs.rs/gpui-updater-core) describes
 the current behaviour.
 
+## Migrating from 0.4
+
+`gpui-updater` now builds on official GPUI 0.3 (`gpui = "0.3"`), not 0.2.2, and
+needs Rust 1.100. Update both together: `Entity<Updater>` from one GPUI version
+does not work with the other. The API of every crate is unchanged, and
+`gpui-updater-pre` still builds on `gpui-pre` `^0.3.4`.
+
+If you held libc at 0.2.189 for GPUI 0.2.2, drop the hold; GPUI 0.3 does not
+need it.
+
 ## Migrating gpui-updater-release from 0.4.3
 
 Sparkle never applied a delta that gpui-updater-release 0.4.3 made. Sparkle
@@ -140,12 +150,12 @@ same source, for example:
 
 ```toml
 [patch.crates-io]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "<your-verified-commit>", version = "=0.2.2" }
+gpui = { git = "https://github.com/zed-industries/zed", rev = "<your-verified-commit>", version = "=0.3.0" }
 ```
 
 The explicit version disambiguates package selection: some Zed revisions also
 contain a `gpui` 0.0.0 fixture, so a Git URL and revision alone are ambiguous.
-The Git package version must satisfy `^0.2.2`, and the commit must actually be
+The Git package version must satisfy `^0.3.0`, and the commit must actually be
 API-compatible. No Git pin is claimed as verified by this workspace. An alias
 does not make `gpui-pre` and `gpui` interchangeable: they have distinct Cargo
 package/source identities and their `Entity`/`Context` types cannot be mixed.

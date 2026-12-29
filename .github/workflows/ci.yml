@@ -80,12 +80,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [gpui-updater, gpui-updater-pre]
+        include:
+          - { package: gpui-updater, rust: "1.100.0" }
+          - { package: gpui-updater-pre, rust: "1.98.1" }
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.98.1
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ matrix.rust }}
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: |
@@ -117,7 +120,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.98.1
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2

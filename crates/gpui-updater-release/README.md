@@ -35,9 +35,9 @@ in GPUI.
 
 ```toml
 [dependencies]
-gpui-updater-release = "0.4"
+gpui-updater-release = "0.5"
 # Native deltas as well:
-gpui-updater-release = { version = "0.4", features = ["delta"] }
+gpui-updater-release = { version = "0.5", features = ["delta"] }
 ```
 
 The command-line tool:

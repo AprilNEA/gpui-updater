@@ -33,7 +33,7 @@ the platform artifact, verify it, and swap it into place.
 | Crate | Use it for | Rust |
 | --- | --- | --- |
 | [`gpui-updater-core`][core] | The blocking engine, without GPUI | 1.85 |
-| [`gpui-updater`][adapter] | Apps on registry `gpui` `^0.2.2` | 1.98 |
+| [`gpui-updater`][adapter] | Apps on registry `gpui` `^0.3.0` | 1.100 |
 | [`gpui-updater-pre`][adapter-pre] | Apps on `gpui-pre` `^0.3.4` | 1.98 |
 | [`gpui-updater-sparkle`][sparkle-docs] | Sparkle 2 on macOS, next to either adapter | 1.85 |
 | [`gpui-updater-release`][release-docs] | Release CI: feeds, signatures, Sparkle bundling, deltas; not an app dependency | 1.85 |
@@ -41,25 +41,26 @@ the platform artifact, verify it, and swap it into place.
 The core and the two adapters are alternatives, not dependencies to combine;
 `gpui-updater-sparkle` is additive. Both adapters re-export the entire core
 API, and only the adapters export `Updater`. The Rust versions are tested
-support floors (1.85.0 and 1.98.1), not a claim that older compilers fail.
+support floors (1.85.0, 1.98.1, and 1.100.0), not a claim that older compilers
+fail.
 
 ## Installation
 
 ```toml
 [dependencies]
 # Core only (blocking engine, no GPUI):
-gpui-updater-core = "0.4"
+gpui-updater-core = "0.5"
 
 # OR official GPUI (Entity<Updater>):
-gpui = "0.2.2"
-gpui-updater = "0.4"
+gpui = "0.3"
+gpui-updater = "0.5"
 
 # OR gpui-pre (keep existing gpui_updater imports via an alias):
 gpui = { package = "gpui-pre", version = "0.3.4" }
-gpui-updater = { package = "gpui-updater-pre", version = "0.4" }
+gpui-updater = { package = "gpui-updater-pre", version = "0.5" }
 
 # Optional, next to either adapter: hand the macOS flow to Sparkle 2.
-gpui-updater-sparkle = "0.4"
+gpui-updater-sparkle = "0.5"
 ```
 
 Add `features = ["delta"]` to the core or adapter dependency for delta
@@ -129,11 +130,6 @@ documentation lists a guide for each topic.
 The [`install`][install] guide has the details. The adapters need their GPUI
 backend's native toolchain, including Xcode and Metal on macOS; the core
 needs neither GPUI nor a graphics toolchain.
-
-Known issue: on Linux with registry `gpui` 0.2.2, libc 0.2.190 removed
-`ENOATTR`, which breaks `xattr` 0.2.3 (pulled in by `gpui_http_client` →
-`zed-async-tar`). If a fresh lockfile picks that libc, hold it back with
-`cargo update -p libc --precise 0.2.189`. `gpui-pre` is not affected.
 
 ## Upgrading
 

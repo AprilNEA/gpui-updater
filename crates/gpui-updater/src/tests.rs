@@ -175,7 +175,7 @@ fn tarball(dir: &std::path::Path) -> Vec<u8> {
 
 #[cfg(target_os = "linux")]
 #[gpui::test]
-fn download_samples_progress_installs_and_releases_task(cx: &mut TestAppContext) {
+async fn download_samples_progress_installs_and_releases_task(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("demo");
     std::fs::write(&root, b"old").unwrap();
@@ -232,17 +232,26 @@ fn download_samples_progress_installs_and_releases_task(cx: &mut TestAppContext)
         assert!(updater.read(cx).task.is_none());
     });
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let states = states.borrow();
-    assert!(states.contains(&UpdateStatus::Downloading {
-        downloaded: length,
-        total: Some(length)
-    }));
-    assert!(states.contains(&UpdateStatus::Installing));
-    assert_eq!(
-        states.last(),
-        Some(&UpdateStatus::Staged(Version::new(3, 0, 0)))
-    );
+    {
+        let states = states.borrow();
+        assert!(states.contains(&UpdateStatus::Downloading {
+            downloaded: length,
+            total: Some(length)
+        }));
+        assert!(states.contains(&UpdateStatus::Installing));
+        assert_eq!(
+            states.last(),
+            Some(&UpdateStatus::Staged(Version::new(3, 0, 0)))
+        );
+    }
     assert_eq!(std::fs::read(&root).unwrap(), b"new executable fixture");
+    // GPUI exposes the fake platform's restart request. This never
+    // launches the fixture or restarts this test process.
+    let restart = cx.expect_restart();
+    updater.update(cx, super::Updater::restart);
+    let (path, arguments) = restart.await.unwrap();
+    assert_eq!(path, Some(root.clone()));
+    assert_eq!(arguments, [] as [std::ffi::OsString; 0]);
     drop(updater);
     cx.update(|_| {});
     // Entity/task drop is not installation rollback.
@@ -401,38 +410,6 @@ fn cancel_returns_the_download_to_available(cx: &mut TestAppContext) {
         "{states:?}"
     );
     assert!(!states.contains(&UpdateStatus::Installing));
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn official_restart_handoff_uses_installed_path_and_skips_none_or_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("demo");
-    let archive = dir.path().join("download.tar.gz");
-    std::fs::write(&archive, tarball(dir.path())).unwrap();
-    let installed = install::install(&archive, &root);
-    let mut path = None;
-    let version = Version::new(4, 0, 0);
-    let status = installed_status(installed, version.clone(), |p| path = Some(p));
-    assert_eq!(path, Some(root));
-    assert_eq!(status, UpdateStatus::Staged(version.clone()));
-    assert_eq!(
-        installed_status(
-            Ok(Installed { restart_path: None }),
-            version.clone(),
-            |_| panic!("no handoff expected")
-        ),
-        UpdateStatus::Staged(version.clone())
-    );
-    assert_eq!(
-        installed_status(Err(Error::Install("fixture".into())), version, |_| panic!(
-            "no handoff expected"
-        )),
-        UpdateStatus::Errored(UpdateError::new(
-            ErrorKind::Install,
-            "install failed: fixture"
-        ))
-    );
 }
 
 /// Records the calls an `Updater` forwards; the test emits events through the

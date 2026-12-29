@@ -324,10 +324,16 @@ impl Updater {
             };
             this.update(cx, |this, cx| {
                 this.task = None;
-                let status = installed_status(installed, release.version, |path| {
-                    cx.set_restart_path(path);
-                });
-                this.set_status(status, cx);
+                match installed {
+                    Ok(installed) => {
+                        if let Some(path) = &installed.restart_path {
+                            cx.set_restart_path(path.clone());
+                        }
+                        let version = release.version.clone();
+                        this.set_status(UpdateStatus::Staged(version), cx);
+                    }
+                    Err(e) => this.set_status(UpdateStatus::Errored(e.into()), cx),
+                }
             })
             .ok();
         }));
@@ -364,8 +370,6 @@ impl Updater {
     }
 }
 
-// Official GPUI 0.2.2's TestPlatform discards restart paths. Keep the handoff
-// isolated so its exact path and error/None behavior can be tested safely.
 /// The status after a download that failed with `error`. Cancelling is not a
 /// failure: the update is still there to download.
 fn download_failed(error: Error, version: Version) -> UpdateStatus {
@@ -383,22 +387,6 @@ impl Drop for Updater {
         if let Some(cancel) = &self.cancel {
             cancel.cancel();
         }
-    }
-}
-
-fn installed_status(
-    installed: Result<Installed>,
-    version: Version,
-    set_restart_path: impl FnOnce(std::path::PathBuf),
-) -> UpdateStatus {
-    match installed {
-        Ok(installed) => {
-            if let Some(path) = installed.restart_path {
-                set_restart_path(path);
-            }
-            UpdateStatus::Staged(version)
-        }
-        Err(e) => UpdateStatus::Errored(e.into()),
     }
 }
 

@@ -27,13 +27,6 @@ const PUBLISHED: [&str; 5] = [
 /// Files every published archive must carry.
 const REQUIRED_FILES: [&str; 4] = ["src/lib.rs", "README.md", "LICENSE-MIT", "LICENSE-APACHE"];
 
-/// libc 0.2.190 removed Linux `ENOATTR` (deprecated since 0.2.55), which breaks
-/// xattr 0.2.3; registry gpui 0.2.2 pulls that in via `gpui_http_client` →
-/// `zed-async-tar`. A fresh resolve picks the newest libc, so consumers with
-/// xattr 0.2 in their graph hold libc here. The hold stops applying on its own
-/// once GPUI's dependency chain moves past xattr 0.2.
-const LIBC_HOLD: &str = "0.2.189";
-
 pub fn run(args: &[String]) -> Result<()> {
     let packages = select(args)?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -164,25 +157,6 @@ fn check_consumer(cargo: &Cargo, package: &str, version: &str, scratch: &Path) -
     execute(
         cargo
             .command()
-            .arg("generate-lockfile")
-            .arg("--manifest-path")
-            .arg(&manifest_arg),
-    )?;
-    let lock = fs::read_to_string(consumer.join("Cargo.lock"))
-        .context("read the consumer's Cargo.lock")?;
-    if needs_libc_hold(&lock)? {
-        execute(
-            cargo
-                .command()
-                .arg("update")
-                .arg("--manifest-path")
-                .arg(&manifest_arg)
-                .args(["--package", "libc", "--precise", LIBC_HOLD]),
-        )?;
-    }
-    execute(
-        cargo
-            .command()
             .arg("build")
             .arg("--manifest-path")
             .arg(&manifest_arg),
@@ -212,7 +186,7 @@ fn consumer_manifest(package: &str, version: &str, scratch: &Path) -> String {
             .to_string()
     };
     let gpui = match package {
-        "gpui-updater" => "gpui = { version = \"=0.2.2\", default-features = false }\n",
+        "gpui-updater" => "gpui = { version = \"=0.3.0\", default-features = false }\n",
         "gpui-updater-pre" => {
             "gpui = { package = \"gpui-pre\", version = \"=0.3.4\", default-features = false }\n"
         }
@@ -280,23 +254,6 @@ fn main() {
         "gpui-updater-release" => RELEASE.to_owned(),
         _ => ENGINE.to_owned(),
     }
-}
-
-/// Whether a consumer's lockfile has xattr 0.2, which libc 0.2.190 no longer
-/// builds (see [`LIBC_HOLD`]).
-fn needs_libc_hold(lock: &str) -> Result<bool> {
-    let lock: toml::Table = toml::from_str(lock).context("parse Cargo.lock")?;
-    let packages = lock
-        .get("package")
-        .and_then(toml::Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    Ok(packages.iter().any(|package| {
-        package.get("name").and_then(toml::Value::as_str) == Some("xattr")
-            && package
-                .get("version")
-                .and_then(toml::Value::as_str)
-                .is_some_and(|version| version.starts_with("0.2."))
-    }))
 }
 
 /// The selected normal/build closure must match the package's GPUI identity:
@@ -438,19 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn libc_hold_tracks_xattr_0_2_only() {
-        let lock = |version: &str| {
-            format!(
-                "version = 4\n[[package]]\nname = \"libc\"\nversion = \"0.2.190\"\n\
-                 [[package]]\nname = \"xattr\"\nversion = \"{version}\"\n"
-            )
-        };
-        assert!(needs_libc_hold(&lock("0.2.3")).unwrap());
-        assert!(!needs_libc_hold(&lock("1.6.1")).unwrap());
-        assert!(!needs_libc_hold("version = 4\n").unwrap());
-    }
-
-    #[test]
     fn closure_rules_keep_gpui_identities_apart() {
         let core = names(&["consumer-gpui-updater-core", "gpui-updater-core", "semver"]);
         check_closure("gpui-updater-core", &core).unwrap();
@@ -508,7 +452,7 @@ mod tests {
     fn consumer_manifests_pin_each_adapter_to_its_gpui() {
         let scratch = Path::new("/tmp/scratch");
         let official = consumer_manifest("gpui-updater", "0.1.0", scratch);
-        assert!(official.contains("gpui = { version = \"=0.2.2\", default-features = false }"));
+        assert!(official.contains("gpui = { version = \"=0.3.0\", default-features = false }"));
         assert!(official.contains("path = '/tmp/scratch/gpui-updater-0.1.0'"));
         assert!(
             official

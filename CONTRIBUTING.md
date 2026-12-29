@@ -23,10 +23,9 @@ CI tests core and the platform installers on Linux, macOS, and Windows, and
 builds each registry adapter independently on Linux. Adapter tests use GPUI's
 seeded test executor, local one-shot HTTP fixtures, and temporary install
 roots. They exercise observer notifications, busy guards, progress timing,
-errors, and entity and task lifetime. `gpui-pre` captures the fake platform
-restart request; official GPUI 0.2.2 discards its path, so exact-path coverage
-uses a small isolated handoff boundary. No test restarts a real app or
-installs over the test binary.
+errors, and entity and task lifetime. Both GPUIs capture the fake platform's
+restart request, so the tests check the exact path. No test restarts a real app
+or installs over the test binary.
 
 `cargo xtask check-packages` packages all five crates without publishing,
 checks the archive contents, builds fresh consumers from the extracted

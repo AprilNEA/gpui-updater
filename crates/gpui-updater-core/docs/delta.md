@@ -7,7 +7,7 @@ changes in your app: [`UpdateEngine::download`] tries deltas from the running
 version first, and otherwise behaves exactly as before.
 
 ```toml
-gpui-updater = { version = "0.4", features = ["delta"] }
+gpui-updater = { version = "0.5", features = ["delta"] }
 ```
 
 A delta stores each file the cheapest way: copied from the installed tree
