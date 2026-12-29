@@ -4,7 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::Installed;
+use super::stage_dir::StageDir;
+use super::{InstallOptions, Installed};
 use crate::error::{Error, Result};
 
 /// Walk up from `exe` to the enclosing `*.app` bundle directory.
@@ -14,8 +15,42 @@ pub(crate) fn bundle_root(exe: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-pub(crate) fn install(artifact: &Path, app_root: &Path) -> Result<Installed> {
-    with_app(artifact, |new_app| swap_in(new_app, app_root))
+/// A copy of the new bundle, ready to go into place with a rename.
+#[derive(Debug)]
+pub(crate) struct Staged {
+    dir: StageDir,
+    /// The new bundle, in `dir`. Its name does not end in `.app`, so that
+    /// Launch Services does not offer it as a second copy of the app.
+    new: PathBuf,
+    root: PathBuf,
+}
+
+impl Staged {
+    pub(crate) fn finish(self) -> Result<Installed> {
+        self.dir.swap_in(&self.new, &self.root)?;
+        // Restart into the `.app` bundle, not the executable inside it. GPUI's
+        // macOS `restart` relaunches via `open <path>`; pointed at a bare
+        // Mach-O binary, `open` has no GUI handler for it and falls back to
+        // running it inside Terminal. Handing `open` the bundle launches it
+        // detached, as a GUI app.
+        Ok(Installed {
+            restart_path: Some(self.root),
+        })
+    }
+}
+
+/// Copy the `.app` inside `artifact` next to `app_root`.
+pub(crate) fn stage(artifact: &Path, app_root: &Path, _options: &InstallOptions) -> Result<Staged> {
+    with_app(artifact, |app| {
+        let dir = StageDir::beside(app_root)?;
+        let new = dir.path().join("new");
+        ditto(app, &new)?;
+        Ok(Staged {
+            dir,
+            new,
+            root: app_root.to_path_buf(),
+        })
+    })
 }
 
 /// Run `f` on the `.app` inside `artifact`: a `.dmg`, mounted read-only for
@@ -28,47 +63,6 @@ pub(crate) fn with_app<T>(artifact: &Path, f: impl FnOnce(&Path) -> Result<T>) -
     ensure_disk_image(artifact)?;
     let mount = Mount::attach(artifact)?;
     f(&find_app(&mount.dir)?)
-}
-
-/// Copy `new_app` next to `app_root` and atomically swap it into place.
-fn swap_in(new_app: &Path, app_root: &Path) -> Result<Installed> {
-    let parent = app_root
-        .parent()
-        .ok_or_else(|| Error::Install("install root has no parent directory".to_string()))?;
-    let name = app_root
-        .file_name()
-        .ok_or_else(|| Error::Install("install root has no file name".to_string()))?;
-
-    // Stage a copy on the *same* volume as the target so the final move is a
-    // cheap, atomic rename rather than a cross-device copy.
-    let staging = parent.join(format!(".{}.new", name.to_string_lossy()));
-    let _ = fs::remove_dir_all(&staging);
-    ditto(new_app, &staging)?;
-
-    // Swap: move the old bundle aside, move the new one in, then delete the old.
-    // Roll back if the rename-in fails so we never leave the app missing.
-    let backup = parent.join(format!(".{}.old", name.to_string_lossy()));
-    let _ = fs::remove_dir_all(&backup);
-    if app_root.exists() {
-        fs::rename(app_root, &backup)
-            .map_err(|e| Error::install_io("could not move current app aside", &e))?;
-    }
-    if let Err(e) = fs::rename(&staging, app_root) {
-        if backup.exists() {
-            let _ = fs::rename(&backup, app_root);
-        }
-        let _ = fs::remove_dir_all(&staging);
-        return Err(Error::install_io("could not move new app into place", &e));
-    }
-    let _ = fs::remove_dir_all(&backup);
-
-    // Restart into the `.app` bundle, not the executable inside it. GPUI's macOS
-    // `restart` relaunches via `open <path>`; pointed at a bare Mach-O binary,
-    // `open` has no GUI handler for it and falls back to running it inside
-    // Terminal. Handing `open` the bundle launches it detached, as a GUI app.
-    Ok(Installed {
-        restart_path: Some(app_root.to_path_buf()),
-    })
 }
 
 /// Only disk images are installable on macOS. Sparkle appcasts often ship
@@ -157,12 +151,16 @@ fn ditto(src: &Path, dst: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bundle_root, install};
-    use crate::error::Error;
+    use super::{InstallOptions, Installed, bundle_root, stage};
+    use crate::error::{Error, Result};
     use crate::staging::private_temp_dir;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::Command;
+
+    fn install(artifact: &Path, app_root: &Path) -> Result<Installed> {
+        stage(artifact, app_root, &InstallOptions::new())?.finish()
+    }
 
     #[test]
     fn finds_enclosing_app_bundle() {
@@ -223,8 +221,8 @@ mod tests {
         let swapped = fs::read_to_string(app_root.join("Contents/MacOS/demo")).unwrap();
         assert_eq!(swapped, "rebuilt");
         assert!(!app_root.join("Contents/stale").exists());
-        assert!(!work.join("Applications/.Demo.app.new").exists());
-        assert!(!work.join("Applications/.Demo.app.old").exists());
+        let left = fs::read_dir(work.join("Applications")).unwrap().count();
+        assert_eq!(left, 1, "only the app is left");
 
         let _ = fs::remove_dir_all(&work);
     }

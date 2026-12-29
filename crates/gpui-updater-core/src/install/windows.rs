@@ -34,18 +34,48 @@
 //! the install root's name, and only that file is installed.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use super::stage_dir::StageDir;
 use super::{InstallOptions, Installed, MsiUi};
 use crate::error::{Error, Result};
 
-pub(crate) fn install(
+/// An update ready to go into place.
+#[derive(Debug)]
+pub(crate) enum Staged {
+    /// `new`, in `dir`, replaces the executable `root`.
+    Exe {
+        dir: StageDir,
+        new: PathBuf,
+        root: PathBuf,
+    },
+    /// The script that runs msiexec once the app has exited.
+    Msi { script: PathBuf },
+}
+
+impl Staged {
+    pub(crate) fn finish(self) -> Result<Installed> {
+        let restart_path = match self {
+            Self::Exe { dir, new, root } => {
+                swap_exe(&new, &root)?;
+                drop(dir);
+                root
+            }
+            Self::Msi { script } => script,
+        };
+        Ok(Installed {
+            restart_path: Some(restart_path),
+        })
+    }
+}
+
+pub(crate) fn stage(
     artifact: &Path,
     install_root: &Path,
     options: &InstallOptions,
-) -> Result<Installed> {
+) -> Result<Staged> {
     if artifact.is_dir() {
-        return install_rebuilt_exe(artifact, install_root);
+        return stage_exe(&rebuilt_exe(artifact, install_root)?, install_root);
     }
     match artifact
         .extension()
@@ -53,7 +83,7 @@ pub(crate) fn install(
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        Some("exe") => install_bare_exe(artifact, install_root),
+        Some("exe") => stage_exe(artifact, install_root),
         Some("msi") => stage_msi(artifact, install_root, options.msi_ui),
         _ => Err(Error::UnsupportedPlatform(
             "windows update artifact (expected .exe or .msi)",
@@ -61,8 +91,8 @@ pub(crate) fn install(
     }
 }
 
-/// Replace the running `.exe` in place via the rename trick.
-fn install_bare_exe(new_exe: &Path, install_root: &Path) -> Result<Installed> {
+/// Copy `new_exe` next to the executable it will replace.
+fn stage_exe(new_exe: &Path, install_root: &Path) -> Result<Staged> {
     let root_is_exe = install_root
         .extension()
         .and_then(|e| e.to_str())
@@ -74,29 +104,38 @@ fn install_bare_exe(new_exe: &Path, install_root: &Path) -> Result<Installed> {
         )));
     }
 
-    let old = install_root.with_extension("old.exe");
-    let _ = fs::remove_file(&old);
-    if install_root.exists() {
-        fs::rename(install_root, &old)
-            .map_err(|e| Error::install_io("could not rename running exe", &e))?;
-    }
-    if let Err(e) = fs::copy(new_exe, install_root) {
-        // Roll back so we never leave the app without its executable.
-        if old.exists() {
-            let _ = fs::rename(&old, install_root);
-        }
-        return Err(Error::install_io("could not place new exe", &e));
-    }
-
-    Ok(Installed {
-        restart_path: Some(install_root.to_path_buf()),
+    let dir = StageDir::beside(install_root)?;
+    let new = dir.path().join("new.exe");
+    fs::copy(new_exe, &new)?;
+    Ok(Staged::Exe {
+        dir,
+        new,
+        root: install_root.to_path_buf(),
     })
 }
 
-/// Install the executable that the engine rebuilt from deltas into `dir`,
-/// where it has the install root's file name.
-fn install_rebuilt_exe(dir: &Path, install_root: &Path) -> Result<Installed> {
-    let exe = install_root
+/// Replace the running executable `root` with `new` via the rename trick.
+fn swap_exe(new: &Path, root: &Path) -> Result<()> {
+    let old = root.with_extension("old.exe");
+    let _ = fs::remove_file(&old);
+    if root.exists() {
+        fs::rename(root, &old)
+            .map_err(|e| Error::install_io("could not rename running exe", &e))?;
+    }
+    if let Err(e) = fs::rename(new, root) {
+        // Roll back so we never leave the app without its executable.
+        if old.exists() {
+            let _ = fs::rename(&old, root);
+        }
+        return Err(Error::install_io("could not place new exe", &e));
+    }
+    Ok(())
+}
+
+/// The executable that the engine rebuilt from deltas into `dir`, where it has
+/// the install root's file name.
+fn rebuilt_exe(dir: &Path, install_root: &Path) -> Result<PathBuf> {
+    install_root
         .file_name()
         .map(|name| dir.join(name))
         .filter(|exe| fs::symlink_metadata(exe).is_ok_and(|m| m.is_file()))
@@ -106,8 +145,7 @@ fn install_rebuilt_exe(dir: &Path, install_root: &Path) -> Result<Installed> {
                 dir.display(),
                 install_root.display()
             ))
-        })?;
-    install_bare_exe(&exe, install_root)
+        })
 }
 
 /// Whether an executable rebuilt from deltas may replace `install_root` when
@@ -123,16 +161,14 @@ pub(crate) fn accepts_rebuilt(install_root: &Path, artifact_name: &str) -> bool 
 
 /// Stage a verified `.msi`: write the apply script next to it and hand that
 /// back as the restart path. Nothing is installed until the app exits.
-fn stage_msi(msi: &Path, install_root: &Path, ui: MsiUi) -> Result<Installed> {
+fn stage_msi(msi: &Path, install_root: &Path, ui: MsiUi) -> Result<Staged> {
     // The relaunch target is the current exe path: an upgrade MSI installs to
     // the same per-user folder, so the path stays valid and holds the new
     // binary once msiexec finishes.
-    let script_path = msi.with_extension("apply.cmd");
-    fs::write(&script_path, apply_script(msi, install_root, ui)?)
+    let script = msi.with_extension("apply.cmd");
+    fs::write(&script, apply_script(msi, install_root, ui)?)
         .map_err(|e| Error::install_io("could not stage MSI apply script", &e))?;
-    Ok(Installed {
-        restart_path: Some(script_path),
-    })
+    Ok(Staged::Msi { script })
 }
 
 /// The staged apply script: install the MSI, then relaunch the app — but only
@@ -189,6 +225,14 @@ fn cmd_quoted(path: &Path) -> Result<String> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    fn install(
+        artifact: &Path,
+        install_root: &Path,
+        options: &InstallOptions,
+    ) -> Result<Installed> {
+        stage(artifact, install_root, options)?.finish()
+    }
 
     #[test]
     fn dispatch_rejects_unknown_artifact_kinds() {

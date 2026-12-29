@@ -9,8 +9,9 @@
 //!   extract the `.tar.gz` and replace the whole directory.
 //!
 //! Each strategy stages next to the install root, on the same file system, so
-//! the final rename is atomic. Linux lets a running process's executable and
-//! libraries be renamed or removed: the process keeps the old inodes.
+//! the final rename is atomic (see [`StageDir`]). Linux lets a running
+//! process's executable and libraries be renamed or removed: the process keeps
+//! the old inodes.
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -18,66 +19,76 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::Installed;
+use super::stage_dir::StageDir;
+use super::{InstallOptions, Installed};
 use crate::error::{Error, Result};
 
-pub(crate) fn install(artifact: &Path, install_root: &Path) -> Result<Installed> {
+/// An update ready to go into place with a rename.
+#[derive(Debug)]
+pub(crate) struct Staged {
+    dir: StageDir,
+    /// The new executable or app directory, in `dir`.
+    new: PathBuf,
+    /// What `new` replaces.
+    root: PathBuf,
+    restart_path: Option<PathBuf>,
+}
+
+impl Staged {
+    pub(crate) fn finish(self) -> Result<Installed> {
+        if self.new.is_dir() {
+            self.dir.swap_in(&self.new, &self.root)?;
+        } else {
+            // Replacing a running executable by rename is permitted on Linux
+            // (the old inode stays live for the running process).
+            fs::rename(&self.new, &self.root)
+                .map_err(|e| Error::install_io("could not replace binary", &e))?;
+        }
+        Ok(Installed {
+            restart_path: self.restart_path,
+        })
+    }
+}
+
+pub(crate) fn stage(
+    artifact: &Path,
+    install_root: &Path,
+    _options: &InstallOptions,
+) -> Result<Staged> {
     if install_root.is_dir() {
         let running = std::env::current_exe().ok();
-        return install_directory(artifact, install_root, running.as_deref());
+        return stage_directory(artifact, install_root, running.as_deref());
     }
-    let (parent, name) = split(install_root)?;
-
-    if is_appimage(artifact) {
-        replace_binary(artifact, parent, name, install_root)?;
-        return Ok(Installed {
-            restart_path: Some(install_root.to_path_buf()),
-        });
-    }
-
-    // A directory is a payload that is already unpacked, such as a binary the
-    // engine rebuilt from a delta. Treat it like an extracted archive.
-    if artifact.is_dir() {
-        let new_bin = find_binary(artifact, name)?;
-        replace_binary(&new_bin, parent, name, install_root)?;
-        return Ok(Installed {
-            restart_path: Some(install_root.to_path_buf()),
-        });
-    }
-
-    // Stage on the same volume as the target so the final rename is atomic.
-    let staging = unique_dir(parent, "gpui-updater-stage")?;
-    let extract = extract_tar_gz(artifact, &staging);
-    let new_bin = extract.and_then(|()| find_binary(&staging, name));
-    let new_bin = match new_bin {
-        Ok(p) => p,
-        Err(e) => {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(e);
-        }
+    let name = file_name(install_root)?;
+    let dir = StageDir::beside(install_root)?;
+    let binary = if is_appimage(artifact) {
+        artifact.to_path_buf()
+    } else if artifact.is_dir() {
+        // A payload that is already unpacked, such as a binary the engine
+        // rebuilt from a delta. Treat it like an extracted archive.
+        find_binary(artifact, name)?
+    } else {
+        let payload = dir.path().join("payload");
+        extract_tar_gz(artifact, &payload)?;
+        find_binary(&payload, name)?
     };
-
-    let result = replace_binary(&new_bin, parent, name, install_root);
-    let _ = fs::remove_dir_all(&staging);
-    result?;
-
-    Ok(Installed {
+    let new = dir.path().join("new");
+    fs::copy(binary, &new)?;
+    fs::set_permissions(&new, fs::Permissions::from_mode(0o755))?;
+    Ok(Staged {
+        dir,
+        new,
+        root: install_root.to_path_buf(),
         restart_path: Some(install_root.to_path_buf()),
     })
 }
 
-/// The parent directory and file name of `install_root`.
-fn split(install_root: &Path) -> Result<(&Path, &str)> {
-    let parent = install_root
-        .parent()
-        .ok_or_else(|| Error::Install("install root has no parent directory".to_string()))?;
-    let name = install_root
+fn file_name(install_root: &Path) -> Result<&str> {
+    install_root
         .file_name()
         .and_then(OsStr::to_str)
-        .ok_or_else(|| Error::Install("install root has no file name".to_string()))?;
-    Ok((parent, name))
+        .ok_or_else(|| Error::Install("install root has no file name".to_string()))
 }
 
 fn is_appimage(artifact: &Path) -> bool {
@@ -110,50 +121,45 @@ fn appimage_root_from(
     (mounted && appimage.is_absolute() && appimage.is_file()).then_some(appimage)
 }
 
-/// Replace the directory `install_root` with the tree in `artifact`: a
-/// `.tar.gz`, or a directory holding an unpacked payload.
+/// Stage the tree in `artifact`, a `.tar.gz` or a directory holding an unpacked
+/// payload, to replace the directory `install_root`.
 ///
 /// When `running` (the running executable) is inside the install root, the
 /// new tree must hold an executable at the same relative path, and that path
 /// is the restart path. Otherwise there is no restart path.
-fn install_directory(
-    artifact: &Path,
-    install_root: &Path,
-    running: Option<&Path>,
-) -> Result<Installed> {
+fn stage_directory(artifact: &Path, install_root: &Path, running: Option<&Path>) -> Result<Staged> {
     // Replace the real directory, keeping any symlink that points to it.
     let root = fs::canonicalize(install_root)?;
-    let (parent, name) = split(&root)?;
+    let name = file_name(&root)?;
     let relaunch = running
         .and_then(|exe| fs::canonicalize(exe).ok())
         .and_then(|exe| exe.strip_prefix(&root).ok().map(Path::to_path_buf));
 
-    let staging = unique_dir(parent, "gpui-updater-stage")?;
-    let result = (|| {
-        if artifact.is_dir() {
-            copy_tree(artifact, &staging)?;
-        } else {
-            extract_tar_gz(artifact, &staging)?;
+    let dir = StageDir::beside(&root)?;
+    let payload = dir.path().join("payload");
+    if artifact.is_dir() {
+        copy_tree(artifact, &payload)?;
+    } else {
+        extract_tar_gz(artifact, &payload)?;
+    }
+    let new = new_tree_root(&payload, name, &root)?;
+    if let Some(rel) = &relaunch {
+        let is_exec = fs::metadata(new.join(rel))
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+        if !is_exec {
+            return Err(Error::Install(format!(
+                "the update has no executable {}",
+                rel.display()
+            )));
         }
-        let tree = new_tree_root(&staging, name, &root)?;
-        if let Some(rel) = &relaunch {
-            let is_exec = fs::metadata(tree.join(rel))
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
-            if !is_exec {
-                return Err(Error::Install(format!(
-                    "the update has no executable {}",
-                    rel.display()
-                )));
-            }
-        }
-        fs::set_permissions(&tree, fs::metadata(&root)?.permissions())?;
-        swap_directory(&tree, &root, parent, name)
-    })();
-    let _ = fs::remove_dir_all(&staging);
-    result?;
+    }
+    fs::set_permissions(&new, fs::metadata(&root)?.permissions())?;
 
-    Ok(Installed {
+    Ok(Staged {
+        dir,
+        new,
         restart_path: relaunch.map(|rel| root.join(rel)),
+        root,
     })
 }
 
@@ -178,28 +184,10 @@ fn new_tree_root(staging: &Path, name: &str, current: &Path) -> Result<PathBuf> 
     }
 }
 
-/// Move `root` aside, move `tree` into its place, then remove the old tree.
-/// When the second move fails, the old tree is moved back.
-fn swap_directory(tree: &Path, root: &Path, parent: &Path, name: &str) -> Result<()> {
-    let old = parent.join(format!(".{name}.old-{}-{}", std::process::id(), nanos()));
-    fs::rename(root, &old)
-        .map_err(|e| Error::install_io("could not move the current app aside", &e))?;
-    if let Err(e) = fs::rename(tree, root) {
-        let _ = fs::rename(&old, root);
-        return Err(Error::install_io(
-            "could not move the new app into place",
-            &e,
-        ));
-    }
-    if let Err(e) = fs::remove_dir_all(&old) {
-        tracing::warn!(path = %old.display(), error = %e, "could not remove the previous app");
-    }
-    Ok(())
-}
-
-/// Copy the contents of `src` into the existing directory `dest`, keeping
-/// modes and symlinks.
+/// Copy the contents of `src` into the directory `dest`, keeping modes and
+/// symlinks.
 fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
+    fs::create_dir_all(dest)?;
     let out = Command::new("cp")
         .arg("-a")
         .arg("--")
@@ -213,22 +201,6 @@ fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
         )));
     }
     Ok(())
-}
-
-fn replace_binary(new_bin: &Path, parent: &Path, name: &str, install_root: &Path) -> Result<()> {
-    // Replacing a running executable by rename is permitted on Linux (the old
-    // inode stays live for the running process).
-    let tmp = parent.join(format!(".{name}.new"));
-    let result = (|| {
-        fs::copy(new_bin, &tmp)?;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))?;
-        fs::rename(&tmp, install_root)
-            .map_err(|e| Error::install_io("could not replace binary", &e))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
 }
 
 fn extract_tar_gz(tarball: &Path, dest: &Path) -> Result<()> {
@@ -275,24 +247,24 @@ fn find_binary(dir: &Path, wanted: &str) -> Result<PathBuf> {
     fallback.ok_or_else(|| Error::Install("no executable found in archive".to_string()))
 }
 
-fn nanos() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos())
-}
-
-fn unique_dir(parent: &Path, prefix: &str) -> Result<PathBuf> {
-    let dir = parent.join(format!(".{prefix}-{}-{}", std::process::id(), nanos()));
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn install(artifact: &Path, install_root: &Path) -> Result<Installed> {
+        stage(artifact, install_root, &InstallOptions::new())?.finish()
+    }
+
+    fn install_directory(
+        artifact: &Path,
+        install_root: &Path,
+        running: Option<&Path>,
+    ) -> Result<Installed> {
+        stage_directory(artifact, install_root, running)?.finish()
+    }
+
     fn tar(dir: &Path, payload: &Path, entries: &[&str]) -> PathBuf {
-        let archive = dir.join(format!("update-{}.tar.gz", nanos()));
+        let archive = dir.join(format!("update-{}.tar.gz", entries.join("-")));
         assert!(
             Command::new("tar")
                 .arg("-czf")
@@ -342,9 +314,7 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert!(
-            names
-                .iter()
-                .all(|n| !n.starts_with(".gpui-updater-stage") && !n.contains(".old-")),
+            names.iter().all(|n| !n.starts_with(".gpui-updater-stage")),
             "{names:?}"
         );
     }

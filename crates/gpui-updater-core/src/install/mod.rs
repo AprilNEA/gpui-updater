@@ -9,8 +9,36 @@ use crate::error::Result;
 mod linux;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+mod stage_dir;
 #[cfg(target_os = "windows")]
 mod windows;
+
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(target_os = "macos")]
+use macos as platform;
+#[cfg(target_os = "windows")]
+use windows as platform;
+
+/// Platforms without an install strategy.
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+mod platform {
+    use super::{InstallOptions, Installed, Path, Result};
+
+    #[derive(Debug)]
+    pub(crate) enum Staged {}
+
+    impl Staged {
+        pub(crate) fn finish(self) -> Result<Installed> {
+            match self {}
+        }
+    }
+
+    pub(crate) fn stage(_: &Path, _: &Path, _: &InstallOptions) -> Result<Staged> {
+        Err(crate::Error::UnsupportedPlatform(std::env::consts::OS))
+    }
+}
 
 mod ownership;
 pub use ownership::{Ownership, OwnershipHints, PackageManager, ownership};
@@ -119,25 +147,7 @@ pub fn install_with(
     install_root: &Path,
     options: &InstallOptions,
 ) -> Result<Installed> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = options;
-        macos::install(artifact, install_root)
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let _ = options;
-        linux::install(artifact, install_root)
-    }
-    #[cfg(target_os = "windows")]
-    {
-        windows::install(artifact, install_root, options)
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    {
-        let _ = (artifact, install_root, options);
-        Err(crate::Error::UnsupportedPlatform(std::env::consts::OS))
-    }
+    platform::stage(artifact, install_root, options)?.finish()
 }
 
 /// Remove what an earlier install left next to `install_root` because the

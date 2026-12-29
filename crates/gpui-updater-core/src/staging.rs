@@ -23,7 +23,14 @@ const ATTEMPTS: u32 = 16;
 /// # Errors
 /// Returns the I/O error from creating the directory.
 pub(crate) fn private_temp_dir(prefix: &str) -> io::Result<PathBuf> {
-    let base = std::env::temp_dir();
+    private_dir(&std::env::temp_dir(), prefix)
+}
+
+/// [`private_temp_dir`], in `base` instead of the system temp directory.
+///
+/// # Errors
+/// Returns the I/O error from creating the directory.
+pub(crate) fn private_dir(base: &Path, prefix: &str) -> io::Result<PathBuf> {
     let mut attempt = 0;
     loop {
         let name = format!("{prefix}-{}-{:016x}", std::process::id(), unpredictable());
@@ -36,6 +43,17 @@ pub(crate) fn private_temp_dir(prefix: &str) -> io::Result<PathBuf> {
             Err(e) => return Err(e),
         }
     }
+}
+
+/// Whether [`private_dir`] gives a directory with `prefix` the name `name`.
+pub(crate) fn is_private_dir_name(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .and_then(|rest| rest.strip_prefix('-')?.split_once('-'))
+        .is_some_and(|(pid, random)| {
+            pid.parse::<u32>().is_ok()
+                && random.len() == 16
+                && random.bytes().all(|b| b.is_ascii_hexdigit())
+        })
 }
 
 /// Create `dir` and any missing parents. Directories created here are
