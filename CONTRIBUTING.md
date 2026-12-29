@@ -84,9 +84,17 @@ RUSTDOCFLAGS="--cfg docsrs -D warnings" cargo +nightly doc -p gpui-updater-core 
 
 ## Releasing
 
-Publish `gpui-updater-core` first. After it is available in the registry,
-publish `gpui-updater`, `gpui-updater-pre`, `gpui-updater-sparkle`, and
-`gpui-updater-release` at the same version. Run the normal package verification again before publishing. A
-repository tag is not needed for registry resolution; if a coordinated release
-tag is created, `vX.Y.Z` should identify the published workspace commit. Never
-rewrite an existing release tag or embed a consumer's GPUI Git pin here.
+Pushing an annotated tag `vX.Y.Z` on a green `master` commit publishes all five
+crates at that version. `.github/workflows/release.yml` checks that the tag
+matches the workspace version, builds the packages, and uploads them, core
+first. It gets a short-lived token through crates.io [Trusted Publishing], so
+the repository stores no registry token. Each crate's configuration on
+crates.io names that workflow file and the `release` environment; limit that
+environment to `v*` tags in the repository settings. A new crate needs its first
+version published by hand and its own configuration.
+
+If a run stops after uploading some of the crates, publish the others by hand
+from the tagged commit with `cargo publish --locked -p <crate>`. Never rewrite
+an existing release tag or embed a consumer's GPUI Git pin here.
+
+[Trusted Publishing]: https://crates.io/docs/trusted-publishing
