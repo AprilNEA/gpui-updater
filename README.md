@@ -21,7 +21,7 @@ the platform artifact, verify it, and swap it into place.
 | Verification | Size, SHA-256, [minisign] and Sparkle Ed25519 signatures, version-bound signatures, key rotation, and signed manifests that expire. On macOS, the bundle version and code-signing team; on Windows, the Authenticode publisher. | [`verify`][verify] |
 | Downloads | HTTPS only, into a private directory. Retries resume with HTTP `Range`, a verified earlier download is reused, and a download can be cancelled. Proxies and request headers are configurable. | [Retries][retries], [proxies][proxies] |
 | Delta updates | Optional `delta` feature: per-file bsdiff deltas, chained across releases, with a fallback to the full download. On OpenLogi's macOS releases, a delta was 7–12% of the full download. | [`delta`][delta] |
-| Install | macOS `.dmg`; Linux `.tar.gz`, app directories, and AppImages; Windows bare `.exe` and `.msi`. | [`install`][install] |
+| Install | macOS `.dmg`; Linux `.tar.gz`, app directories, and AppImages; Windows bare `.exe` and `.msi`. At once, or [when the app quits][on-quit]. | [`install`][install] |
 | Location and ownership | Rejects App Translocation, read-only, and unwritable install locations before downloading, and detects installs that Homebrew, apt, Flatpak, Snap, Nix, Scoop, winget, or an app store owns. | [Location][location], [ownership][ownership] |
 | Errors | Every failure carries an `ErrorKind`, so the app can choose what to tell the user. | [`ErrorKind`][errorkind] |
 | GPUI entity | An observable `Entity<Updater>` that runs the work on the background executor. There is no background polling: the app triggers each check. | [`gpui_updater`][adapter] |
@@ -165,6 +165,7 @@ at your option.
 [retries]: https://docs.rs/gpui-updater-core/latest/gpui_updater_core/verify/index.html#retries-and-resuming
 [delta]: https://docs.rs/gpui-updater-core/latest/gpui_updater_core/delta/index.html
 [install]: https://docs.rs/gpui-updater-core/latest/gpui_updater_core/install/index.html
+[on-quit]: https://docs.rs/gpui-updater-core/latest/gpui_updater_core/install/index.html#installing-when-the-app-quits
 [location]: https://docs.rs/gpui-updater-core/latest/gpui_updater_core/install/index.html#install-location
 [ownership]: https://docs.rs/gpui-updater-core/latest/gpui_updater_core/install/index.html#installs-a-package-manager-owns
 [errorkind]: https://docs.rs/gpui-updater-core/latest/gpui_updater_core/enum.ErrorKind.html

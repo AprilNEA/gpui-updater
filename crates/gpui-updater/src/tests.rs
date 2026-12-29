@@ -412,6 +412,159 @@ fn cancel_returns_the_download_to_available(cx: &mut TestAppContext) {
     assert!(!states.contains(&UpdateStatus::Installing));
 }
 
+/// Download the update that the next check finds, to install on quit.
+#[cfg(target_os = "linux")]
+fn stage_on_quit(cx: &mut TestAppContext, updater: &Entity<Updater>) {
+    updater.update(cx, super::Updater::check);
+    cx.run_until_parked();
+    updater.update(cx, super::Updater::download_and_install_on_quit);
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(120));
+    cx.run_until_parked();
+}
+
+/// An updater for the app `root` that finds versions 2, 3, and so on, one per
+/// archive in `bodies`.
+#[cfg(target_os = "linux")]
+fn served(
+    cx: &mut TestAppContext,
+    root: &std::path::Path,
+    bodies: Vec<Vec<u8>>,
+) -> Entity<Updater> {
+    let releases = (2..).zip(bodies).map(|(version, body)| {
+        let mut latest = release(version);
+        latest.asset.url = serve(body, true).0;
+        Ok(latest)
+    });
+    updater(
+        cx,
+        releases.collect(),
+        EngineConfig::new(Version::new(1, 0, 0)).install_root(root),
+    )
+    .0
+}
+
+/// The names in the directory of the app `root`.
+#[cfg(target_os = "linux")]
+fn beside(root: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(root.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn installs_on_quit_after_the_entity_is_gone(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("apps/demo");
+    std::fs::create_dir(root.parent().unwrap()).unwrap();
+    std::fs::write(&root, b"old").unwrap();
+    let updater = served(cx, &root, vec![tarball(dir.path())]);
+    stage_on_quit(cx, &updater);
+    cx.read(|cx| {
+        assert_eq!(
+            updater.read(cx).status(),
+            &UpdateStatus::Staged(Version::new(2, 0, 0))
+        );
+    });
+    // As when the app quits because its last window, which held it, closed.
+    drop(updater);
+    cx.update(|_| {});
+    assert_eq!(std::fs::read(&root).unwrap(), b"old");
+
+    cx.quit();
+    assert_eq!(std::fs::read(&root).unwrap(), b"new executable fixture");
+    assert_eq!(beside(&root), ["demo"]);
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn installing_now_discards_an_older_update_staged_for_quit(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("apps/demo");
+    std::fs::create_dir(root.parent().unwrap()).unwrap();
+    std::fs::write(&root, b"old").unwrap();
+    let newer = tempfile::tempdir().unwrap();
+    std::fs::create_dir(newer.path().join("bin")).unwrap();
+    std::fs::write(newer.path().join("bin/demo"), b"newer").unwrap();
+    let archive = newer.path().join("newer.tar.gz");
+    assert!(
+        std::process::Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(newer.path().join("bin"))
+            .arg("demo")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let bodies = vec![tarball(dir.path()), std::fs::read(archive).unwrap()];
+    let updater = served(cx, &root, bodies);
+    stage_on_quit(cx, &updater);
+
+    updater.update(cx, super::Updater::check);
+    cx.run_until_parked();
+    updater.update(cx, super::Updater::download_and_install);
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(120));
+    cx.run_until_parked();
+    assert_eq!(std::fs::read(&root).unwrap(), b"newer");
+
+    cx.quit();
+    assert_eq!(std::fs::read(&root).unwrap(), b"newer");
+    assert_eq!(beside(&root), ["demo"]);
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn a_failed_restart_install_keeps_the_app_running(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("demo");
+    std::fs::write(&root, b"old").unwrap();
+    let updater = served(cx, &root, vec![tarball(dir.path())]);
+    stage_on_quit(cx, &updater);
+    let restarted = Rc::new(RefCell::new(false));
+    cx.update(|cx| {
+        let restarted = restarted.clone();
+        cx.on_app_restart(move |_| *restarted.borrow_mut() = true)
+            .detach();
+    });
+    // The user uninstalled the app while it ran.
+    std::fs::remove_file(&root).unwrap();
+    updater.update(cx, super::Updater::restart);
+    cx.read(|cx| {
+        assert!(matches!(
+            updater.read(cx).status(),
+            UpdateStatus::Errored(error) if error.kind() == ErrorKind::Install
+        ));
+    });
+    assert!(!*restarted.borrow());
+    assert!(!root.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+async fn restart_installs_the_update_staged_for_quit(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("demo");
+    std::fs::write(&root, b"old").unwrap();
+    // `Updater::restart`, and an app that restarts itself.
+    let restarts: [fn(&mut Updater, &mut Context<Updater>); 2] =
+        [super::Updater::restart, |_, cx| cx.restart()];
+    let updater = served(cx, &root, vec![tarball(dir.path()); 2]);
+    for request in restarts {
+        std::fs::write(&root, b"old").unwrap();
+        stage_on_quit(cx, &updater);
+        assert_eq!(std::fs::read(&root).unwrap(), b"old");
+        let restart = cx.expect_restart();
+        updater.update(cx, request);
+        assert_eq!(restart.await.unwrap().0, Some(root.clone()));
+        assert_eq!(std::fs::read(&root).unwrap(), b"new executable fixture");
+    }
+}
+
 /// Records the calls an `Updater` forwards; the test emits events through the
 /// handle it was started with.
 #[derive(Default)]

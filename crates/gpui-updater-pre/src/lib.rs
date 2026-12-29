@@ -26,6 +26,8 @@ use gpui::{Context, Task};
 
 pub use gpui_updater_core::*;
 
+mod on_quit;
+
 type BoxedEngine = UpdateEngine<Box<dyn UpdateSource>>;
 
 /// A GPUI entity that checks for, downloads, and installs updates.
@@ -50,6 +52,18 @@ pub struct Updater {
     task: Option<Task<()>>,
     /// Stops the download in progress, if any.
     cancel: Option<CancelToken>,
+}
+
+/// When a downloaded update replaces the installed app.
+#[derive(Clone, Copy)]
+enum InstallWhen {
+    Now,
+    OnQuit,
+}
+
+enum Prepared {
+    Installed(Installed),
+    Staged(StagedInstall),
 }
 
 enum Backend {
@@ -231,7 +245,32 @@ impl Updater {
     /// On success the status becomes [`UpdateStatus::Staged`] and the app's
     /// restart path is set to the new binary; call [`restart`](Self::restart).
     /// With a driver this forwards to [`UpdateDriver::install`].
+    ///
+    /// Until the restart, the old version runs on the new version's files. To
+    /// leave them alone while the app runs, use
+    /// [`download_and_install_on_quit`](Self::download_and_install_on_quit).
     pub fn download_and_install(&mut self, cx: &mut Context<Self>) {
+        self.start_install(InstallWhen::Now, cx);
+    }
+
+    /// Download the available update and verify it now, and swap it into place
+    /// when the app quits. The next start then runs the new version.
+    ///
+    /// The status becomes [`UpdateStatus::Staged`] once the update is ready
+    /// next to the installed app, which stays unchanged until then.
+    /// [`restart`](Self::restart) installs the update and relaunches into it
+    /// at once. Whatever makes GPUI quit the app installs the update; a crash
+    /// or `std::process::exit` does not, and the next check offers it again.
+    ///
+    /// The staged update belongs to the app: it is installed even if this
+    /// entity is dropped first, and a later update from any `Updater` replaces
+    /// it. With a driver this forwards to [`UpdateDriver::install`], and the
+    /// driver decides when to install.
+    pub fn download_and_install_on_quit(&mut self, cx: &mut Context<Self>) {
+        self.start_install(InstallWhen::OnQuit, cx);
+    }
+
+    fn start_install(&mut self, when: InstallWhen, cx: &mut Context<Self>) {
         let engine = match &mut self.backend {
             Backend::Driver { driver, .. } => {
                 driver.install();
@@ -312,31 +351,56 @@ impl Updater {
             // An install cannot be cancelled.
             this.update(cx, |this, cx| {
                 this.cancel = None;
+                if matches!(when, InstallWhen::Now) {
+                    // An older update must not replace this one on quit, even
+                    // if this entity is dropped during the install.
+                    drop(on_quit::take(cx));
+                }
                 this.set_status(UpdateStatus::Installing, cx);
             })
             .ok();
 
-            let installed = {
+            let prepared = {
                 let engine = engine.clone();
                 cx.background_executor()
-                    .spawn(async move { engine.install(&artifact) })
+                    .spawn(async move {
+                        let staged = engine.stage(&artifact)?;
+                        Ok::<_, Error>(match when {
+                            InstallWhen::Now => Prepared::Installed(staged.finish()?),
+                            InstallWhen::OnQuit => Prepared::Staged(staged),
+                        })
+                    })
                     .await
             };
             this.update(cx, |this, cx| {
                 this.task = None;
-                match installed {
-                    Ok(installed) => {
-                        if let Some(path) = &installed.restart_path {
-                            cx.set_restart_path(path.clone());
-                        }
-                        let version = release.version.clone();
-                        this.set_status(UpdateStatus::Staged(version), cx);
-                    }
-                    Err(e) => this.set_status(UpdateStatus::Errored(e.into()), cx),
-                }
+                this.finish_install(prepared, release.version, cx);
             })
             .ok();
         }));
+    }
+
+    /// Report how the install step ended and arrange what follows it.
+    fn finish_install(
+        &mut self,
+        prepared: Result<Prepared>,
+        version: Version,
+        cx: &mut Context<Self>,
+    ) {
+        let status = match prepared {
+            Ok(Prepared::Staged(staged)) => {
+                on_quit::set(staged, cx);
+                UpdateStatus::Staged(version)
+            }
+            Ok(Prepared::Installed(installed)) => {
+                if let Some(path) = installed.restart_path {
+                    cx.set_restart_path(path);
+                }
+                UpdateStatus::Staged(version)
+            }
+            Err(e) => UpdateStatus::Errored(e.into()),
+        };
+        self.set_status(status, cx);
     }
 
     /// Stop the download in progress.
@@ -360,12 +424,19 @@ impl Updater {
     /// Relaunch into the staged update.
     ///
     /// With the engine this uses the restart path set during
-    /// [`download_and_install`](Self::download_and_install). With a driver it
+    /// [`download_and_install`](Self::download_and_install). An update that
+    /// waits for the app to quit
+    /// ([`download_and_install_on_quit`](Self::download_and_install_on_quit))
+    /// is installed first; if that fails, the status becomes
+    /// [`UpdateStatus::Errored`] and the app keeps running. With a driver this
     /// forwards to [`UpdateDriver::relaunch`].
     pub fn restart(&mut self, cx: &mut Context<Self>) {
         match &mut self.backend {
             Backend::Driver { driver, .. } => driver.relaunch(),
-            Backend::Engine(_) => cx.restart(),
+            Backend::Engine(_) => match on_quit::finish_for_restart(cx) {
+                Ok(()) => cx.restart(),
+                Err(e) => self.set_status(UpdateStatus::Errored(e.into()), cx),
+            },
         }
     }
 }

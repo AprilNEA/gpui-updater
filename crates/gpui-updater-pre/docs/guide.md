@@ -65,6 +65,21 @@ describes the checks and the platform install strategies.
 A check that finds no newer release, or fails, keeps the previous
 [`Updater::available`] release.
 
+# Installing when the app quits
+
+[`Updater::download_and_install`] replaces the app while it runs. To leave the
+running app's files alone, call [`Updater::download_and_install_on_quit`]
+instead. It downloads, verifies, and prepares the update now, reports
+`Staged(v)`, and puts the update in place when the app quits. The next start
+runs the new version. A "Restart to update" button still works:
+[`Updater::restart`] installs the update and relaunches into it.
+
+GPUI must quit the app for this, through `App::quit`, the menu, or a restart.
+A crash or `std::process::exit` installs nothing, and the next check offers the
+update again. Call [`UpdateEngine::remove_leftovers`] at startup to delete the
+files such a run leaves behind. The [`install`] module describes what happens
+on each platform.
+
 # Cancelling
 
 [`Updater::cancel`] stops a download. The status returns to `Available(v)`,

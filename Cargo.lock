@@ -1920,6 +1920,7 @@ dependencies = [
  "gpui",
  "gpui-updater-core",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -1953,6 +1954,7 @@ dependencies = [
  "gpui-pre",
  "gpui-updater-core",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]
