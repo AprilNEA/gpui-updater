@@ -100,7 +100,7 @@ pub use engine::{
 pub use error::{Error, ErrorKind, Result};
 pub use http::HttpOptions;
 pub use install::{
-    InstallOptions, Installed, MsiUi, Ownership, OwnershipHints, PackageManager,
+    InstallOptions, Installed, MsiUi, Ownership, OwnershipHints, PackageManager, StagedInstall,
     current_install_root,
 };
 pub use release::{

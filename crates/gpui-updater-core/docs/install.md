@@ -15,10 +15,44 @@ root. The strategy depends on the platform:
 
 On Windows, msiexec runs with `/passive /norestart` by default; [`MsiUi`] in
 [`InstallOptions`] picks `/qb` or `/quiet` instead. msiexec logs to
-`<package>.log`, and exit code 3010 (reboot needed) counts as success. Call
-[`UpdateEngine::remove_leftovers`] (or [`remove_leftovers`]) at startup to
-delete the `.old.exe` that a bare-`.exe` update leaves behind. Restart
+`<package>.log`, and exit code 3010 (reboot needed) counts as success. Restart
 Manager integration for locked sibling DLLs is not implemented.
+
+Call [`UpdateEngine::remove_leftovers`] (or [`remove_leftovers`]) at startup
+to delete what an earlier run could not: the `.old.exe` that a bare-`.exe`
+update leaves behind, and an update that was staged when the app crashed.
+
+# Installing when the app quits
+
+[`UpdateEngine::install`] replaces the app while it runs. Until the user
+restarts, the old version then runs on the new version's files, which matters
+to an app that loads resources or starts helper programs from its bundle.
+[`UpdateEngine::stage`] splits the install in two:
+
+1. `stage` does the slow work that can fail, while the app can still tell the
+   user: it mounts or extracts the artifact and copies the new version into a
+   hidden folder next to the app. The installed app does not change.
+2. [`StagedInstall::finish_on_quit`] puts the new version in place as the app
+   quits, by renaming it. The next start runs the new version. For an `.msi`
+   it starts a process that waits for the app to exit and then runs msiexec.
+
+```no_run
+# use gpui_updater_core::{EngineConfig, GitHubSource, UpdateEngine, Version};
+# let engine = UpdateEngine::new(GitHubSource::new("o", "r"), EngineConfig::new(Version::new(1, 0, 0)));
+# let Some(release) = engine.check()? else { return Ok(()) };
+let artifact = engine.download(&release, |_done, _total| {})?;
+let staged = engine.stage(&artifact)?;
+// …the app runs on; as the last thing before it exits:
+staged.finish_on_quit()?;
+# Ok::<_, gpui_updater_core::Error>(())
+```
+
+To restart into the update instead, call [`StagedInstall::finish`] and launch
+its [`Installed::restart_path`]. Dropping the [`StagedInstall`] deletes the
+copy. An app that is killed or crashes does not install the update;
+[`remove_leftovers`] deletes the copy, and the next check offers the update
+again. The GPUI adapters do all of this in
+`Updater::download_and_install_on_quit`.
 
 # Install location
 
@@ -109,7 +143,9 @@ the result is then `SelfUpdate`. Turn the queries off with
 [`UpdateEngine::download`]: crate::UpdateEngine::download
 [`UpdateEngine::check_location`]: crate::UpdateEngine::check_location
 [`UpdateEngine::ownership`]: crate::UpdateEngine::ownership
+[`UpdateEngine::install`]: crate::UpdateEngine::install
 [`UpdateEngine::remove_leftovers`]: crate::UpdateEngine::remove_leftovers
+[`UpdateEngine::stage`]: crate::UpdateEngine::stage
 [`EngineConfig::install_root`]: crate::EngineConfig::install_root
 [`ErrorKind::Location`]: crate::ErrorKind::Location
 [`ErrorKind::Permission`]: crate::ErrorKind::Permission

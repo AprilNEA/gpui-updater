@@ -26,7 +26,7 @@ const REPLACED: &str = ".old";
 
 /// The directory, deleted with everything in it on drop.
 #[derive(Debug)]
-pub(super) struct StageDir {
+pub(crate) struct StageDir {
     path: PathBuf,
     /// Open, and locked where the file system supports it, until drop.
     lock: Option<File>,

@@ -36,7 +36,8 @@ pub enum UpdateStatus {
     Downloading { downloaded: u64, total: Option<u64> },
     /// The download is verified and being swapped into place.
     Installing,
-    /// The update is installed and ready to launch on restart.
+    /// The update is ready, and restarting the app launches it. It is already
+    /// installed, or it waits for the app to quit, if that was asked for.
     Staged(Version),
     /// The last operation failed. [`UpdateError::kind`] says what kind of
     /// failure it was; its `Display` is the message to show.

@@ -26,6 +26,10 @@ pub(crate) struct Staged {
 }
 
 impl Staged {
+    pub(crate) fn finish_on_quit(self) -> Result<()> {
+        self.finish().map(drop)
+    }
+
     pub(crate) fn finish(self) -> Result<Installed> {
         self.dir.swap_in(&self.new, &self.root)?;
         // Restart into the `.app` bundle, not the executable inside it. GPUI's

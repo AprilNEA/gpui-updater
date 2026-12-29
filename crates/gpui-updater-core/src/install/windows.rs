@@ -24,7 +24,10 @@
 //! `restart` waits for this process to exit before spawning the restart path,
 //! which is exactly the ordering msiexec needs: by the time the script runs,
 //! the app's files are no longer in use (a still-running background helper is
-//! the package's `CloseApplication` problem, as on a manual install).
+//! the package's `CloseApplication` problem, as on a manual install). When the
+//! app quits for good, nothing spawns a restart path, so
+//! [`Staged::finish_on_quit`] itself starts msiexec, behind a process that
+//! waits for the app to exit.
 //!
 //! Dispatch is on the **artifact's** extension, not the install root's: the
 //! artifact is what we're about to execute or copy, so it must prove its own
@@ -34,7 +37,9 @@
 //! the install root's name, and only that file is installed.
 
 use std::fs;
+use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use super::stage_dir::StageDir;
 use super::{InstallOptions, Installed, MsiUi};
@@ -49,8 +54,13 @@ pub(crate) enum Staged {
         new: PathBuf,
         root: PathBuf,
     },
-    /// The script that runs msiexec once the app has exited.
-    Msi { script: PathBuf },
+    /// msiexec installs `msi` once the app has exited; `script` runs it and
+    /// relaunches the app.
+    Msi {
+        msi: PathBuf,
+        ui: MsiUi,
+        script: PathBuf,
+    },
 }
 
 impl Staged {
@@ -61,11 +71,18 @@ impl Staged {
                 drop(dir);
                 root
             }
-            Self::Msi { script } => script,
+            Self::Msi { script, .. } => script,
         };
         Ok(Installed {
             restart_path: Some(restart_path),
         })
+    }
+
+    pub(crate) fn finish_on_quit(self) -> Result<()> {
+        match self {
+            Self::Exe { .. } => self.finish().map(drop),
+            Self::Msi { msi, ui, .. } => apply_msi_after_exit(&msi, ui),
+        }
     }
 }
 
@@ -168,7 +185,43 @@ fn stage_msi(msi: &Path, install_root: &Path, ui: MsiUi) -> Result<Staged> {
     let script = msi.with_extension("apply.cmd");
     fs::write(&script, apply_script(msi, install_root, ui)?)
         .map_err(|e| Error::install_io("could not stage MSI apply script", &e))?;
-    Ok(Staged::Msi { script })
+    Ok(Staged::Msi {
+        msi: msi.to_path_buf(),
+        ui,
+        script,
+    })
+}
+
+/// Start msiexec on `msi` as soon as this process has exited.
+fn apply_msi_after_exit(msi: &Path, ui: MsiUi) -> Result<()> {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // `set /p` waits for a line of input. None comes: the input is a pipe from
+    // this process, and it ends when Windows closes the pipe at exit. The paths
+    // travel in environment variables, so no character in them needs quoting.
+    let command = format!(
+        r#"/d /v:off /s /c "set /p exited= & "%SystemRoot%\System32\msiexec.exe" /i "%GPUI_UPDATER_MSI%" {} /norestart /l*v "%GPUI_UPDATER_LOG%"""#,
+        ui.flag()
+    );
+    let system_root = system_root();
+    let mut child = Command::new(system_root.join(r"System32\cmd.exe"))
+        .raw_arg(command)
+        .env("GPUI_UPDATER_MSI", msi)
+        .env("GPUI_UPDATER_LOG", msi.with_extension("log"))
+        // Not the app's own directory, which the package may replace.
+        .current_dir(system_root)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| Error::install_io("could not start the MSI install", &e))?;
+    std::mem::forget(child.stdin.take());
+    Ok(())
+}
+
+/// The Windows directory.
+pub(crate) fn system_root() -> PathBuf {
+    std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
 }
 
 /// The staged apply script: install the MSI, then relaunch the app — but only

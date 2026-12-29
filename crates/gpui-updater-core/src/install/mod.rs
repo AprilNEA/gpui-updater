@@ -12,7 +12,7 @@ pub(crate) mod macos;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod stage_dir;
 #[cfg(target_os = "windows")]
-mod windows;
+pub(crate) mod windows;
 
 #[cfg(target_os = "linux")]
 use linux as platform;
@@ -31,6 +31,10 @@ mod platform {
 
     impl Staged {
         pub(crate) fn finish(self) -> Result<Installed> {
+            match self {}
+        }
+
+        pub(crate) fn finish_on_quit(self) -> Result<()> {
             match self {}
         }
     }
@@ -147,18 +151,92 @@ pub fn install_with(
     install_root: &Path,
     options: &InstallOptions,
 ) -> Result<Installed> {
-    platform::stage(artifact, install_root, options)?.finish()
+    stage(artifact, install_root, options)?.finish()
 }
 
-/// Remove what an earlier install left next to `install_root` because the
-/// old version was still running: on Windows, the previous executable
-/// (`<app>.old.exe`) that a bare-`.exe` install renames aside. Call it at
-/// startup. It does nothing when there is nothing to remove, and it ignores
-/// failures, because the next call tries again.
+/// Prepare an update next to `install_root` without touching what is there:
+/// everything [`install_with`] does up to putting the update in place, which
+/// [`StagedInstall::finish`] does later. The arguments are those of
+/// [`install_with`].
+///
+/// # Errors
+/// As [`install`]. Nearly everything that can go wrong with an install does so
+/// here, while the app still runs and can tell the user.
+pub fn stage(
+    artifact: &Path,
+    install_root: &Path,
+    options: &InstallOptions,
+) -> Result<StagedInstall> {
+    Ok(StagedInstall {
+        replaces: install_root.exists().then(|| install_root.to_path_buf()),
+        staged: platform::stage(artifact, install_root, options)?,
+    })
+}
+
+/// An update prepared next to the installed app, which is unchanged until
+/// [`finish`](Self::finish) or [`finish_on_quit`](Self::finish_on_quit).
+/// Dropping it deletes the prepared copy. See [`stage`].
+#[derive(Debug)]
+#[must_use = "dropping a staged install discards the update"]
+pub struct StagedInstall {
+    staged: platform::Staged,
+    /// The app at the install root when the update was staged, if any.
+    replaces: Option<PathBuf>,
+}
+
+impl StagedInstall {
+    /// Put the update in place. Relaunch the app into
+    /// [`Installed::restart_path`] afterwards.
+    ///
+    /// # Errors
+    /// Returns [`Error::Install`](crate::Error::Install) when the installed app
+    /// is gone, because an update must not bring back an app that was
+    /// uninstalled, and any error from moving the update into place. The
+    /// installed app is then unchanged.
+    pub fn finish(self) -> Result<Installed> {
+        self.ensure_still_installed()?;
+        self.staged.finish()
+    }
+
+    /// Put the update in place as the app quits, without relaunching it. Call
+    /// it last, because the process should exit soon after.
+    ///
+    /// This is [`finish`](Self::finish), except for a Windows `.msi`: msiexec
+    /// can only replace the app once it has exited, so this starts a process
+    /// that waits for that and then runs msiexec, which logs to
+    /// `<package>.log`.
+    ///
+    /// # Errors
+    /// As [`finish`](Self::finish). A failure of msiexec comes after the app
+    /// has exited and is only in its log.
+    pub fn finish_on_quit(self) -> Result<()> {
+        self.ensure_still_installed()?;
+        self.staged.finish_on_quit()
+    }
+
+    fn ensure_still_installed(&self) -> Result<()> {
+        match &self.replaces {
+            Some(root) if !root.exists() => Err(crate::Error::Install(format!(
+                "the app is no longer at {}",
+                root.display()
+            ))),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Remove what an earlier run left next to `install_root`: an update that was
+/// [staged](stage) when the app crashed, and on Windows the previous
+/// executable (`<app>.old.exe`), which was still running when a bare-`.exe`
+/// install renamed it aside. An update that another running copy of the app
+/// has staged stays. Call it at startup. It does nothing when there is nothing
+/// to remove, and it ignores failures, because the next call tries again.
 pub fn remove_leftovers(install_root: &Path) {
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    stage_dir::remove_abandoned(install_root);
     #[cfg(target_os = "windows")]
     windows::remove_leftovers(install_root);
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     let _ = install_root;
 }
 

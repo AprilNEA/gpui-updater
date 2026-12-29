@@ -32,7 +32,7 @@ pub use config::{
 use crate::cancel::CancelToken;
 use crate::error::Result;
 use crate::http::{self, Fetch};
-use crate::install::{self, Installed, Ownership, OwnershipHints};
+use crate::install::{self, Installed, Ownership, OwnershipHints, StagedInstall};
 use crate::release::Release;
 use crate::source::UpdateSource;
 use crate::staging;
@@ -260,15 +260,27 @@ impl<S: UpdateSource> UpdateEngine<S> {
     /// # Errors
     /// Propagates install failures.
     pub fn install(&self, artifact: &Artifact) -> Result<Installed> {
-        install::install_with(
+        self.stage(artifact)?.finish()
+    }
+
+    /// Prepare the update next to the configured install root and leave the
+    /// installed app as it is until [`StagedInstall::finish`] or, as the app
+    /// quits, [`StagedInstall::finish_on_quit`]. Like
+    /// [`install`](Self::install), this accepts only an [`Artifact`] returned
+    /// by [`download`](Self::download).
+    ///
+    /// # Errors
+    /// Propagates install failures.
+    pub fn stage(&self, artifact: &Artifact) -> Result<StagedInstall> {
+        install::stage(
             artifact.path(),
             &self.install_root()?,
             &self.config.install_options,
         )
     }
 
-    /// Remove what an earlier install left beside the install root because
-    /// the old version was still running, such as the previous `.exe` on
+    /// Remove what an earlier run left beside the install root, such as an
+    /// update that was staged when the app crashed or the previous `.exe` on
     /// Windows: see [`install::remove_leftovers`]. Call it at startup.
     pub fn remove_leftovers(&self) {
         if let Ok(root) = self.install_root() {

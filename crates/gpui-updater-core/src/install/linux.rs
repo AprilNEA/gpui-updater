@@ -36,6 +36,10 @@ pub(crate) struct Staged {
 }
 
 impl Staged {
+    pub(crate) fn finish_on_quit(self) -> Result<()> {
+        self.finish().map(drop)
+    }
+
     pub(crate) fn finish(self) -> Result<Installed> {
         if self.new.is_dir() {
             self.dir.swap_in(&self.new, &self.root)?;
@@ -446,6 +450,42 @@ mod tests {
         // The test binary does not run from the install root.
         assert_eq!(installed.restart_path, None);
         assert_new_tree(&root);
+        assert_no_leftovers(dir.path());
+    }
+
+    #[test]
+    fn a_staged_update_waits_until_it_is_finished() {
+        let dir = tempfile::tempdir().unwrap();
+        let payload = dir.path().join("payload");
+        new_tree(&payload, "demo.app");
+        let archive = tar(dir.path(), &payload, &["demo.app"]);
+        let root = app_dir(&dir.path().join("apps"));
+        let stage = || super::super::stage(&archive, &root, &InstallOptions::new()).unwrap();
+
+        // Dropped: the app stays, and nothing is left beside it.
+        drop(stage());
+        assert_eq!(fs::read(root.join("bin/demo")).unwrap(), b"old binary");
+        assert_eq!(fs::read_dir(root.parent().unwrap()).unwrap().count(), 1);
+
+        let staged = stage();
+        assert_eq!(fs::read(root.join("bin/demo")).unwrap(), b"old binary");
+        staged.finish_on_quit().unwrap();
+        assert_new_tree(&root);
+        assert_eq!(fs::read_dir(root.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_staged_update_does_not_bring_back_an_uninstalled_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Demo.AppImage");
+        fs::write(&root, b"old").unwrap();
+        let artifact = dir.path().join("Demo-2.AppImage");
+        fs::write(&artifact, b"new").unwrap();
+        let staged = super::super::stage(&artifact, &root, &InstallOptions::new()).unwrap();
+        fs::remove_file(&root).unwrap();
+        let err = staged.finish_on_quit().unwrap_err();
+        assert!(matches!(err, Error::Install(_)), "{err:?}");
+        assert!(!root.exists());
         assert_no_leftovers(dir.path());
     }
 

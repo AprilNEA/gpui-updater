@@ -279,12 +279,9 @@ mod authenticode {
             $s = Get-AuthenticodeSignature -LiteralPath $env:GPUI_UPDATER_SIGNED_FILE; \
             Write-Output ([string]$s.Status); \
             if ($s.SignerCertificate) { Write-Output $s.SignerCertificate.Subject }";
-        let root = std::env::var_os("SystemRoot").map_or_else(
-            || std::path::PathBuf::from(r"C:\Windows"),
-            std::path::PathBuf::from,
-        );
         let out = std::process::Command::new(
-            root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+            crate::install::windows::system_root()
+                .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
         )
         .args([
             "-NoLogo",
@@ -456,9 +453,7 @@ mod windows_tests {
 
     /// A file Windows ships signed (by catalog).
     fn signed_system_file() -> PathBuf {
-        let root = std::env::var_os("SystemRoot")
-            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-        root.join("explorer.exe")
+        crate::install::windows::system_root().join("explorer.exe")
     }
 
     fn unsigned_file(dir: &std::path::Path) -> PathBuf {
