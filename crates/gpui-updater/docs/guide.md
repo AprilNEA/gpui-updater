@@ -1,127 +1,60 @@
 
-# Driving the entity
+For your own app, change the repository, the parts of the file name, and the
+public key.
 
-Build the entity once, observe it to re-render on status changes, and call
-its methods from your buttons. [`Updater::status`] says which call makes
-sense:
+To run it, clone the [repository] and use
+`cargo run -p gpui-updater --example update_button`. On Linux the check then
+reports that no file matches, because OpenLogi publishes no `.tar.gz`. Click
+*Install* only in a packaged app: an update replaces the program that is
+running, and under `cargo run` that is the file in `target/`.
 
-```no_run
-use gpui::{AppContext as _, Context, Entity};
-use gpui_updater::{EngineConfig, GitHubSource, UpdateStatus, Updater, Version};
+[repository]: https://github.com/AprilNEA/gpui-updater
 
-struct UpdatePanel {
-    updater: Entity<Updater>,
-}
+# Publish a release
 
-impl UpdatePanel {
-    fn new(cx: &mut Context<Self>) -> Self {
-        let source = GitHubSource::new("AprilNEA", "OpenLogi")
-            .asset_contains("macos")
-            .asset_contains(".dmg")
-            .with_checksums("SHA256SUMS");
-        let version = Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
-        let updater = cx.new(|cx| Updater::new(source, EngineConfig::new(version), cx));
+The example expects a GitHub release with an installer for each platform, a
+signature next to each installer, and one file of checksums:
 
-        // Re-render on status changes.
-        cx.observe(&updater, |_, _, cx| cx.notify()).detach();
-        Self { updater }
-    }
-
-    // One button whose action follows the status.
-    fn on_update_button(&mut self, cx: &mut Context<Self>) {
-        self.updater.update(cx, |updater, cx| match updater.status() {
-            UpdateStatus::Available(_) => updater.download_and_install(cx),
-            UpdateStatus::Downloading { .. } => updater.cancel(cx),
-            UpdateStatus::Staged(_) => updater.restart(cx),
-            _ => updater.check(cx),
-        });
-    }
-}
+```text
+OpenLogi-v0.9.0-macos-arm64.dmg
+OpenLogi-v0.9.0-macos-arm64.dmg.minisig
+OpenLogi-v0.9.0-windows-x86_64.msi
+OpenLogi-v0.9.0-windows-x86_64.msi.minisig
+SHA256SUMS
 ```
 
-There is no background polling. Call [`Updater::check`] on a timer if you
-want one.
+[`gpui-updater-release`] makes the key and the signatures:
 
-# Status and errors
+```sh
+cargo install gpui-updater-release --features cli --locked
 
-[`UpdateStatus`] moves through `Idle → Checking → UpToDate | Available(v) →
-Downloading { downloaded, total } → Installing → Staged(v)`, or to
-`Errored(error)` from any operation. `Downloading` carries live byte counts;
-`total` is `None` when the server omits `Content-Length`. `UpdateStatus` is
-`#[non_exhaustive]`, so match it with a wildcard arm.
+# Once. Keep the file secret; the command prints the public key for your app.
+gpui-updater-release keys generate-minisign --out minisign.key
 
-`Errored` carries an [`UpdateError`]. Its `Display` is the message to show,
-and [`UpdateError::kind`] returns an [`ErrorKind`] that tells the user
-interface what to do; the [`ErrorKind`] page has a table of typical
-reactions.
-
-`ErrorKind::Location` and `ErrorKind::Permission` come before anything is
-downloaded: [`Updater::download_and_install`] fails early when the app runs
-from an App Translocation path or a disk image, or when the user may not
-write to the install folder. Call [`UpdateEngine::check_location`] yourself
-to tell the user before offering the download. The [`install`] module
-describes the checks and the platform install strategies.
-
-A check that finds no newer release, or fails, keeps the previous
-[`Updater::available`] release. Show its notes with [`Release::notes_for`],
-which picks the user's language when the source publishes several.
-
-# Installing when the app quits
-
-[`Updater::download_and_install`] replaces the app while it runs. To leave the
-running app's files alone, call [`Updater::download_and_install_on_quit`]
-instead. It downloads, verifies, and prepares the update now, reports
-`Staged(v)`, and puts the update in place when the app quits. The next start
-runs the new version. A "Restart to update" button still works:
-[`Updater::restart`] installs the update and relaunches into it.
-
-GPUI must quit the app for this, through `App::quit`, the menu, or a restart.
-A crash or `std::process::exit` installs nothing, and the next check offers the
-update again. Call [`UpdateEngine::remove_leftovers`] at startup to delete the
-files such a run leaves behind. The [`install`] module describes what happens
-on each platform.
-
-# Cancelling
-
-[`Updater::cancel`] stops a download. The status returns to `Available(v)`,
-not `Errored`, and the partial file is removed. The download stops at its
-next checkpoint: after each 64 KiB of the body, during a retry wait, or while
-it waits for response headers. A body read that has stalled can take up to
-the 30-second stall timeout. An install that has started cannot be
-cancelled. Without the entity, pass a [`CancelToken`] to
-[`UpdateEngine::download_cancellable`].
-
-Keep the entity alive while updating. Dropping it cancels a running download,
-as `cancel` does, but does not interrupt an install that has started or roll
-it back. A completed download may remain on disk.
-
-# Sparkle on macOS
-
-`gpui-updater-sparkle` provides `SparkleDriver`, an [`UpdateDriver`] that
-hands checking, downloading, installing, and relaunching to Sparkle 2. Build
-the entity with [`Updater::with_driver`] instead of [`Updater::new`]. Views
-keep using [`UpdateStatus`] and the same `check`, `download_and_install`,
-and `restart` calls.
-
-```rust,ignore
-use gpui_updater::{AppcastSource, EngineConfig, Updater};
-use gpui_updater_sparkle::{SparkleDriver, SparkleOptions};
-
-let updater = cx.new(|cx| match SparkleDriver::load(SparkleOptions::new()) {
-    // Running from a bundle that embeds Sparkle.framework.
-    Ok(Some(sparkle)) => Updater::with_driver(sparkle, cx),
-    // `cargo run`, other platforms, or a misconfigured bundle: same feed,
-    // built-in engine.
-    _ => Updater::new(
-        AppcastSource::new(FEED_URL),
-        EngineConfig::new(current_version).ed25519_public_key(SU_PUBLIC_ED_KEY),
-        cx,
-    ),
-});
+# For each release, with the installers in dist/.
+export MINISIGN_SECRET_KEY="$(cat minisign.key)"
+gpui-updater-release sign minisign --version v1.2.3 dist/*
+(cd dist && shasum -a 256 * > SHA256SUMS)
 ```
 
-[`Updater::driver_mut`] reaches Sparkle's own settings, such as automatic
-checks and downloads. The [`gpui-updater-sparkle`] documentation lists the
-bundle requirements and how each call maps to Sparkle.
+**Keep [`Verification::Strict`].** The default, [`Verification::BestEffort`],
+also installs releases that have no signature.
 
-[`gpui-updater-sparkle`]: https://docs.rs/gpui-updater-sparkle
+[`gpui-updater-release`]: https://github.com/AprilNEA/gpui-updater/tree/master/crates/gpui-updater-release
+
+# Next steps
+
+| To | Read |
+| --- | --- |
+| Host releases on S3, R2, or a CDN, or read a Sparkle appcast | [`source`] |
+| Rotate keys, or stop old releases from being replayed | [`verify`] |
+| Decide what to show in each state | [`UpdateStatus`] and [`ErrorKind`] |
+| Check on a schedule | [`Updater::check`] |
+| Install silently when the app quits | [`Updater::download_and_install_on_quit`] |
+| Show what is new, in the user's language | [`Updater::available`] |
+| Leave updates to Homebrew, apt, or an app store | [`install`](install#installs-a-package-manager-owns) |
+| Download only what changed | [`gpui_updater_core::delta`](https://docs.rs/gpui-updater-core/latest/gpui_updater_core/delta/index.html) |
+| Let Sparkle run the whole update on macOS | [`Updater::with_driver`] |
+
+Every public item of [`gpui_updater_core`] is also available from this crate.
+The list below shows the ones most apps name.

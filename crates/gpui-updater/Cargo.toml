@@ -26,6 +26,7 @@ tracing = "0.1"
 
 [dev-dependencies]
 gpui = { version = "0.3.0", default-features = false, features = ["test-support"] }
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 tempfile = "3"
 
 [lints]

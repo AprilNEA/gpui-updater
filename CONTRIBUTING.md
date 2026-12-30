@@ -66,10 +66,19 @@ module with `#![doc = include_str!("../docs/<guide>.md")]`:
 | `crates/gpui-updater-core/docs/verification.md` | `gpui_updater_core::verify` |
 | `crates/gpui-updater-core/docs/delta.md` | `gpui_updater_core::delta` |
 | `crates/gpui-updater-core/docs/install.md` | `gpui_updater_core::install` |
-| `crates/gpui-updater/docs/guide.md` | `gpui_updater` (crate root) |
-| `crates/gpui-updater-pre/docs/guide.md` | `gpui_updater_pre` (crate root) |
+| `crates/gpui-updater/docs/intro.md`, `guide.md` | `gpui_updater` (crate root) |
+| `crates/gpui-updater-pre/docs/intro.md`, `guide.md` | `gpui_updater_pre` (crate root) |
 
-The two adapter guides differ only in the crate name; change both together.
+The crate root of each adapter is a landing page: `intro.md`, then the source
+of `examples/update_button.rs`, then `guide.md`. The example is the code on the
+page, so keep it short enough to read there. Details of a type or method belong
+in its own rustdoc. The two adapters' pages and examples differ only in the
+crate name, the `Install` section, and the call that opens the window; change
+both together.
+
+`docs/update-button.png` shows that example on macOS, and the README and both
+landing pages load it from `master`. Take new screenshots when its window
+changes.
 A guide is compiled with its module, so its Rust code blocks are doctests and
 its links are intra-doc links: use `no_run` for examples that touch the
 network, and `crate::` paths for items outside the module. Keep each guide

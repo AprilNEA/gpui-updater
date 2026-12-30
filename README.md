@@ -8,6 +8,8 @@ Cross-platform self-update for [GPUI] desktop apps, hosted on GitHub Releases,
 static JSON manifests, or [Sparkle] appcasts, and on macOS optionally driven
 by Sparkle itself.
 
+![Three states of one window: an update is available, it downloads, and it is ready to restart](https://raw.githubusercontent.com/AprilNEA/gpui-updater/master/docs/update-button.png)
+
 GPUI ships no updater of its own, and Zed's `auto_update` crate is GPL-licensed
 and wired to Zed's private update server. `gpui-updater` is an independent,
 MIT/Apache implementation of the same idea: check a release source, download
@@ -74,18 +76,23 @@ cargo install gpui-updater-release --features cli,delta --locked
 
 ## Quick start
 
-In a GPUI app, build the entity once, observe it, and drive it from a button:
+In a GPUI app, build the entity once, observe it, and drive it from a button.
+The windows above are
+[`examples/update_button.rs`](https://github.com/AprilNEA/gpui-updater/blob/master/crates/gpui-updater/examples/update_button.rs),
+a whole program around these lines:
 
 ```rust
-use gpui_updater::{EngineConfig, GitHubSource, UpdateStatus, Updater, Version};
+use gpui_updater::{EngineConfig, GitHubSource, UpdateStatus, Updater, Verification};
 
 let updater = cx.new(|cx| {
     Updater::new(
         GitHubSource::new("AprilNEA", "OpenLogi")
-            .asset_contains("macos")
-            .asset_contains(".dmg")
-            .with_checksums("SHA256SUMS"),
-        EngineConfig::new(Version::parse(env!("CARGO_PKG_VERSION")).unwrap()),
+            .asset_contains("macos-arm64")
+            .with_checksums("SHA256SUMS")
+            .with_minisig(),
+        EngineConfig::new(current_version)
+            .minisign_public_key("RWQ…")
+            .verification(Verification::Strict),
         cx,
     )
 });
@@ -115,9 +122,9 @@ if let Some(release) = engine.check()? {
 }
 ```
 
-The [`gpui_updater`][adapter] documentation covers status values, errors,
-cancelling, and the Sparkle driver. The [`gpui_updater_core`][core]
-documentation lists a guide for each topic.
+The [`gpui_updater`][adapter] documentation shows the whole example, how to
+publish a signed release for it, and where to read about each task. The
+[`gpui_updater_core`][core] documentation lists a guide for each topic.
 
 ## Platform notes
 

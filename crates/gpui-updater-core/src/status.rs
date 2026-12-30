@@ -6,16 +6,28 @@ use semver::Version;
 
 use crate::error::{Error, ErrorKind};
 
-/// Observable state of an update operation.
+/// What an update is doing, for the user interface.
 ///
 /// ```text
-/// Idle → Checking → UpToDate | Available(v)
-///                               → Downloading { downloaded, total } → Installing → Staged(v)
-/// any operation → Errored(error)
+/// Idle → Checking → UpToDate
+///                 → Available → Downloading → Installing → Staged
 /// ```
 ///
-/// `Downloading` carries live byte counts. A cancelled download returns to
-/// `Available(v)`, not `Errored`.
+/// Any step can end in `Errored`. A cancelled download goes back to
+/// `Available`.
+///
+/// | Status | Show | A button can call |
+/// | --- | --- | --- |
+/// | `Idle` | Nothing, or the current version | `check` |
+/// | `Checking` | A spinner | |
+/// | `UpToDate` | "You have the latest version" | `check` |
+/// | `Available` | The new version and its notes | `download_and_install` |
+/// | `Downloading` | Progress | `cancel` |
+/// | `Installing` | A spinner | |
+/// | `Staged` | "Restart to update" | `restart` |
+/// | `Errored` | The error's message; [`ErrorKind`] says how to react | `check` |
+///
+/// The methods are those of `Updater` in the GPUI adapters.
 ///
 /// Marked `#[non_exhaustive]`: later versions may add states, so match it
 /// with a wildcard arm.
@@ -31,8 +43,8 @@ pub enum UpdateStatus {
     UpToDate,
     /// A newer version is available to download and install.
     Available(Version),
-    /// The update artifact is downloading. `total` is `None` until/unless the
-    /// server reports a `Content-Length`.
+    /// The update is downloading: the bytes so far, and the size of the whole
+    /// file. `total` is `None` when the server does not say.
     Downloading { downloaded: u64, total: Option<u64> },
     /// The download is verified and being swapped into place.
     Installing,

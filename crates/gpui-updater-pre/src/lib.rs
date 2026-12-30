@@ -1,16 +1,9 @@
-//! GPUI integration: an observable `Entity<Updater>` that drives the blocking
-//! [`UpdateEngine`] on the app's executors, or an external [`UpdateDriver`].
+//! Self-update for desktop apps built with [GPUI](https://www.gpui.rs/).
 //!
-//! The update runs on the background executor so the UI thread never blocks;
-//! state transitions land back on the foreground via the entity and call
-//! [`Context::notify`], so any view can `cx.observe(&updater, …)` to re-render.
-//! When an update is staged, `App::set_restart_path` is set so the next
-//! `cx.restart()` launches the new version.
-//!
-//! With [`Updater::with_driver`], an external [`UpdateDriver`] (such as
-//! Sparkle, via `gpui-updater-sparkle`) runs the whole flow instead and
-//! reports [`DriverEvent`]s, which the entity maps onto the same
-//! [`UpdateStatus`]. Views do not need to know which backend is in use.
+#![doc = include_str!("../docs/intro.md")]
+#![doc = "```no_run"]
+#![doc = include_str!("../examples/update_button.rs")]
+#![doc = "```"]
 #![doc = include_str!("../docs/guide.md")]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
@@ -24,7 +17,15 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{Context, Task};
 
+// The types most apps name get a page here. The rest stay one click away in
+// the core's documentation, so that `Updater` is not lost among them.
+#[doc(no_inline)]
 pub use gpui_updater_core::*;
+#[doc(inline)]
+pub use gpui_updater_core::{
+    AppcastSource, EngineConfig, ErrorKind, GitHubSource, Release, StaticManifestSource,
+    UpdateError, UpdateStatus, Verification,
+};
 
 mod on_quit;
 
@@ -32,19 +33,30 @@ type BoxedEngine = UpdateEngine<Box<dyn UpdateSource>>;
 
 /// A GPUI entity that checks for, downloads, and installs updates.
 ///
-/// Construct it with [`cx.new`](gpui::AppContext::new) and hold the resulting
-/// `Entity<Updater>`. All work is triggered explicitly — there is no background
-/// polling — which suits a privacy-conscious "Check for updates" button. To
-/// poll, call [`check`](Self::check) yourself on a timer.
+/// Create one with [`cx.new`](gpui::AppContext::new), keep the `Entity` for as
+/// long as the app runs, and share it between the views that show updates.
+/// Each view observes it and reads [`status`](Self::status) to render:
 ///
-/// Build it with [`Updater::new`] to run the built-in [`UpdateEngine`], or
-/// with [`Updater::with_driver`] to delegate to an external
-/// [`UpdateDriver`]. A driver may also check on its own schedule (Sparkle
-/// does when automatic checks are on).
+/// ```no_run
+/// use gpui::{App, AppContext as _, Entity};
+/// use gpui_updater_pre::{EngineConfig, StaticManifestSource, Updater, Version};
 ///
-/// Dropping the entity cancels a running download (as
-/// [`cancel`](Self::cancel) does), but not an install that has started. It
-/// does not roll back an installation.
+/// fn build(current: Version, cx: &mut App) -> Entity<Updater> {
+///     let source = StaticManifestSource::new("https://dl.example.com/latest.json");
+///     let updater = cx.new(|cx| Updater::new(source, EngineConfig::new(current), cx));
+///     cx.observe(&updater, |updater, cx| println!("{:?}", updater.read(cx).status()))
+///         .detach();
+///     updater
+/// }
+/// ```
+///
+/// Nothing happens until you call a method: the updater never contacts a
+/// server on its own. The exception is a driver with its own schedule (see
+/// [`with_driver`](Self::with_driver)).
+///
+/// Dropping the entity cancels a running download, as [`cancel`](Self::cancel)
+/// does. It does not stop an install that has started or undo one that has
+/// finished, and a finished download may stay on disk.
 pub struct Updater {
     status: UpdateStatus,
     available: Option<Release>,
@@ -77,7 +89,9 @@ enum Backend {
 }
 
 impl Updater {
-    /// Create an updater from a [`UpdateSource`] and [`EngineConfig`].
+    /// Create an updater that finds releases with `source`, such as
+    /// [`GitHubSource`], and downloads, verifies, and installs them as `config`
+    /// says.
     pub fn new<S: UpdateSource>(source: S, config: EngineConfig, _cx: &mut Context<Self>) -> Self {
         let engine = UpdateEngine::new(Box::new(source) as Box<dyn UpdateSource>, config);
         Self {
@@ -89,12 +103,36 @@ impl Updater {
         }
     }
 
-    /// Create an updater that delegates the whole flow to `driver`.
+    /// Create an updater that hands the whole update to `driver`, such as
+    /// [Sparkle] on macOS. Your views do not change: they read the same
+    /// [`status`](Self::status) and call the same methods, which forward to the
+    /// driver.
     ///
-    /// The driver is started immediately; its [`DriverEvent`]s update
-    /// [`status`](Self::status) on the foreground. [`check`](Self::check),
-    /// [`download_and_install`](Self::download_and_install) and
-    /// [`restart`](Self::restart) forward to the driver.
+    /// Sparkle can replace an app in `/Applications` for a user without
+    /// administrator rights, which the built-in engine cannot. It needs
+    /// `Sparkle.framework` in the app bundle, so fall back to the engine where
+    /// that is missing, such as under `cargo run` and on other platforms:
+    ///
+    /// ```ignore
+    /// use gpui_updater_pre::{AppcastSource, EngineConfig, Updater};
+    /// use gpui_updater_sparkle::{SparkleDriver, SparkleOptions};
+    ///
+    /// let updater = cx.new(|cx| match SparkleDriver::load(SparkleOptions::new()) {
+    ///     Ok(Some(sparkle)) => Updater::with_driver(sparkle, cx),
+    ///     _ => Updater::new(
+    ///         AppcastSource::new(FEED_URL),
+    ///         EngineConfig::new(current_version).ed25519_public_key(SU_PUBLIC_ED_KEY),
+    ///         cx,
+    ///     ),
+    /// });
+    /// ```
+    ///
+    /// The [`gpui-updater-sparkle`] documentation lists what the bundle needs
+    /// and how each method maps to Sparkle. The driver starts at once, and its
+    /// [`DriverEvent`]s set the status.
+    ///
+    /// [Sparkle]: https://sparkle-project.org
+    /// [`gpui-updater-sparkle`]: https://docs.rs/gpui-updater-sparkle
     pub fn with_driver<D: UpdateDriver>(mut driver: D, cx: &mut Context<Self>) -> Self {
         let (tx, mut rx) = mpsc::unbounded::<DriverEvent>();
         // Sending fails only once the pump below is gone, i.e. the `Updater`
@@ -124,14 +162,26 @@ impl Updater {
         }
     }
 
-    /// Current status (cheap to clone; read this in `render`).
+    /// What the updater is doing. Read it in `render`; [`UpdateStatus`] lists
+    /// what to show in each state.
     #[must_use]
     pub fn status(&self) -> &UpdateStatus {
         &self.status
     }
 
-    /// The release discovered by the last successful [`check`](Self::check),
-    /// if it was newer than the running version.
+    /// The newer release that a [`check`](Self::check) found, with its notes and
+    /// its web page:
+    ///
+    /// ```no_run
+    /// # fn show(updater: &gpui::Entity<gpui_updater_pre::Updater>, cx: &gpui::App) {
+    /// if let Some(release) = updater.read(cx).available() {
+    ///     println!("What is new in {}", release.version);
+    ///     println!("{}", release.notes_for("zh-TW").unwrap_or("No release notes."));
+    /// }
+    /// # }
+    /// ```
+    ///
+    /// A later check that finds nothing newer, or fails, keeps it.
     ///
     /// With a driver this is the release the driver last reported; its asset
     /// and signature fields describe what the driver will install, but the
@@ -200,7 +250,38 @@ impl Updater {
         self.set_status(status, cx);
     }
 
-    /// Check for a newer release.
+    /// Check for a newer release. The status becomes
+    /// [`UpdateStatus::Available`], [`UpdateStatus::UpToDate`], or
+    /// [`UpdateStatus::Errored`].
+    ///
+    /// To check on a schedule, call it from a timer:
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// use gpui::{App, Entity};
+    /// use gpui_updater_pre::{UpdateStatus, Updater};
+    ///
+    /// fn check_every_day(updater: &Entity<Updater>, cx: &mut App) {
+    ///     let updater = updater.downgrade();
+    ///     cx.spawn(async move |cx| {
+    ///         loop {
+    ///             let checked = updater.update(cx, |updater, cx| {
+    ///                 // An update that waits for a restart would be offered again.
+    ///                 if !matches!(updater.status(), UpdateStatus::Staged(_)) {
+    ///                     updater.check(cx);
+    ///                 }
+    ///             });
+    ///             if checked.is_err() {
+    ///                 break; // The entity is gone.
+    ///             }
+    ///             let day = Duration::from_secs(24 * 60 * 60);
+    ///             cx.background_executor().timer(day).await;
+    ///         }
+    ///     })
+    ///     .detach();
+    /// }
+    /// ```
     ///
     /// With the engine this is a no-op while already busy. With a driver it
     /// forwards to [`UpdateDriver::check`], which may also bring an update
@@ -246,6 +327,12 @@ impl Updater {
     /// restart path is set to the new binary; call [`restart`](Self::restart).
     /// With a driver this forwards to [`UpdateDriver::install`].
     ///
+    /// Before it downloads anything, it checks that the app can be replaced
+    /// where it is. It fails with [`ErrorKind::Location`] for an app that runs
+    /// from a disk image, and with [`ErrorKind::Permission`] when the user may
+    /// not write to the folder. To find out before offering the update, call
+    /// [`UpdateEngine::check_location`].
+    ///
     /// Until the restart, the old version runs on the new version's files. To
     /// leave them alone while the app runs, use
     /// [`download_and_install_on_quit`](Self::download_and_install_on_quit).
@@ -260,7 +347,25 @@ impl Updater {
     /// next to the installed app, which stays unchanged until then.
     /// [`restart`](Self::restart) installs the update and relaunches into it
     /// at once. Whatever makes GPUI quit the app installs the update; a crash
-    /// or `std::process::exit` does not, and the next check offers it again.
+    /// or `std::process::exit` does not, and the next check offers it again. Call
+    /// [`UpdateEngine::remove_leftovers`] at startup to delete the copy that such
+    /// a run leaves behind.
+    ///
+    /// To update without asking, call it as soon as an update is available:
+    ///
+    /// ```no_run
+    /// use gpui::{App, Entity};
+    /// use gpui_updater_pre::{UpdateStatus, Updater};
+    ///
+    /// fn update_silently(updater: &Entity<Updater>, cx: &mut App) {
+    ///     cx.observe(updater, |updater, cx| {
+    ///         if matches!(updater.read(cx).status(), UpdateStatus::Available(_)) {
+    ///             updater.update(cx, |updater, cx| updater.download_and_install_on_quit(cx));
+    ///         }
+    ///     })
+    ///     .detach();
+    /// }
+    /// ```
     ///
     /// The staged update belongs to the app: it is installed even if this
     /// entity is dropped first, and a later update from any `Updater` replaces
