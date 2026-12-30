@@ -18,10 +18,10 @@ use crate::error::{Error, Result};
 use crate::staging;
 
 const LOCK: &str = "lock";
-/// Added to the directory's name for the app that an update replaced. The
-/// replaced app stays in its own parent directory: moving a directory to
-/// another parent needs write permission on the directory itself, which the
-/// user may not have on an app that someone else installed.
+/// Added to the directory's name for the app that an update replaces. Both
+/// apps are in one parent directory when they change places: moving a
+/// directory to another parent needs write permission on the directory itself,
+/// which the user may not have on an app that someone else installed.
 const REPLACED: &str = ".old";
 
 /// The directory, deleted with everything in it on drop.
@@ -56,13 +56,22 @@ impl StageDir {
     }
 
     /// Move the directory `new`, which is in this one, to `root`, and delete
-    /// the directory it replaces. When `new` cannot move, `root` is put back.
+    /// the directory it replaces. The two change places in one step, so there is
+    /// a whole app at `root` at every moment, also when the process is killed.
+    /// A file system that cannot do this gets two renames, and `root` is put
+    /// back when the second one fails.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) fn swap_in(self, new: &Path, root: &Path) -> Result<()> {
         let mut old = self.path.clone().into_os_string();
         old.push(REPLACED);
         let old = PathBuf::from(old);
         let replaces = root.exists();
+        if replaces && exchange(new, &old, root)? {
+            if let Err(e) = fs::remove_dir_all(&old) {
+                tracing::warn!(path = %old.display(), error = %e, "could not remove the previous app");
+            }
+            return Ok(());
+        }
         if replaces {
             fs::rename(root, &old)
                 .map_err(|e| Error::install_io("could not move the current app aside", &e))?;
@@ -85,6 +94,23 @@ impl StageDir {
         }
         Ok(())
     }
+}
+
+/// Move `new` to `beside`, a free name in the parent of `root`, and let it and
+/// `root` change places in one step. Returns `false`, with everything back
+/// where it was, when the file system does not do that.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn exchange(new: &Path, beside: &Path, root: &Path) -> Result<bool> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+
+    let failed = |e| Error::install_io("could not move the new app into place", &e);
+    fs::rename(new, beside).map_err(failed)?;
+    // Every error leads to the two renames, which then report what is wrong.
+    if renameat_with(CWD, beside, CWD, root, RenameFlags::EXCHANGE).is_ok() {
+        return Ok(true);
+    }
+    fs::rename(beside, new).map_err(failed)?;
+    Ok(false)
 }
 
 impl Drop for StageDir {
@@ -190,6 +216,39 @@ mod tests {
         fs::write(stage.path().join("new"), b"new").unwrap();
         drop(stage);
         assert_eq!(names(dir.path()), Vec::<String>::new());
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn an_app_is_in_place_at_every_moment_of_a_swap() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("App");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("app"), b"0").unwrap();
+        let done = AtomicBool::new(false);
+        let missing = std::thread::scope(|scope| {
+            let watcher = scope.spawn(|| {
+                let mut missing = 0;
+                while !done.load(Ordering::Relaxed) {
+                    missing += u32::from(!root.exists());
+                }
+                missing
+            });
+            for n in 1..=200 {
+                let stage = StageDir::beside(&root).unwrap();
+                let new = stage.path().join("new");
+                fs::create_dir(&new).unwrap();
+                fs::write(new.join("app"), n.to_string()).unwrap();
+                stage.swap_in(&new, &root).unwrap();
+                assert_eq!(fs::read_to_string(root.join("app")).unwrap(), n.to_string());
+            }
+            done.store(true, Ordering::Relaxed);
+            watcher.join().unwrap()
+        });
+        assert_eq!(missing, 0, "there was no app at times");
+        assert_eq!(names(dir.path()), ["App"]);
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
