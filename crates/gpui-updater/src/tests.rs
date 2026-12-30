@@ -261,7 +261,7 @@ async fn download_samples_progress_installs_and_releases_task(cx: &mut TestAppCo
 #[gpui::test]
 fn unknown_length_and_verification_error_notify_without_install(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("never-replace");
+    let root = dir.path().join("never-replace.app");
     std::fs::write(&root, b"old").unwrap();
     let (url, server) = serve(b"abc".to_vec(), false);
     let mut latest = release(2);

@@ -63,9 +63,10 @@ Linux app directory.
 
 Before it downloads anything, [`UpdateEngine::download`] calls
 [`check_location`]. It fails with [`ErrorKind::Location`] for an App
-Translocation path or a read-only volume on macOS, and with
+Translocation path or a read-only volume on macOS, with
 [`ErrorKind::Permission`] for an install folder that the user cannot write
-to. So the user learns that the update cannot be installed before waiting for
+to, and with [`ErrorKind::Install`] for a macOS program outside an `.app`
+bundle, as under `cargo run`. So the user learns that the update cannot be installed before waiting for
 the download. Call [`UpdateEngine::check_location`] earlier, for example to
 grey out the update button.
 
@@ -147,6 +148,7 @@ the result is then `SelfUpdate`. Turn the queries off with
 [`UpdateEngine::remove_leftovers`]: crate::UpdateEngine::remove_leftovers
 [`UpdateEngine::stage`]: crate::UpdateEngine::stage
 [`EngineConfig::install_root`]: crate::EngineConfig::install_root
+[`ErrorKind::Install`]: crate::ErrorKind::Install
 [`ErrorKind::Location`]: crate::ErrorKind::Location
 [`ErrorKind::Permission`]: crate::ErrorKind::Permission
 [`BundleVersion`]: crate::BundleVersion

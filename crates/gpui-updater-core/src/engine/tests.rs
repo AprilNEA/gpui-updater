@@ -25,7 +25,11 @@ fn ed25519_release(signature: &str) -> Release {
 }
 
 fn config(verification: Verification, key: Option<&str>) -> EngineConfig {
-    let mut config = EngineConfig::new(Version::new(0, 1, 0)).verification(verification);
+    // Nothing is installed there. macOS installs only over an `.app`, which the
+    // test binary is not.
+    let mut config = EngineConfig::new(Version::new(0, 1, 0))
+        .verification(verification)
+        .install_root(std::env::temp_dir().join("App.app"));
     if let Some(key) = key {
         config = config.minisign_public_key(key);
     }
@@ -456,7 +460,7 @@ fn reusing_engine(verification: Verification, downloads: &Path) -> UpdateEngine<
         PanicSource,
         config(verification, None)
             .download_dir(downloads)
-            .install_root(downloads.join("installed"))
+            .install_root(downloads.join("App.app"))
             .bundle_version(BundleVersion::Ignore)
             .code_signing(CodeSigning::Off),
     )

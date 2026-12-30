@@ -236,6 +236,8 @@ impl<S: UpdateSource> UpdateEngine<S> {
     /// the user before offering the download.
     ///
     /// # Errors
+    /// [`Error::Install`](crate::Error::Install) when a macOS app does not run
+    /// from an `.app` bundle,
     /// [`Error::Location`](crate::Error::Location) when the app runs from a
     /// read-only place, such as a disk image or an App Translocation copy, and
     /// [`Error::Permission`](crate::Error::Permission) when the user may not

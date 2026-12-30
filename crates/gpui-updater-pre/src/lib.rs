@@ -329,8 +329,9 @@ impl Updater {
     ///
     /// Before it downloads anything, it checks that the app can be replaced
     /// where it is. It fails with [`ErrorKind::Location`] for an app that runs
-    /// from a disk image, and with [`ErrorKind::Permission`] when the user may
-    /// not write to the folder. To find out before offering the update, call
+    /// from a disk image, with [`ErrorKind::Permission`] when the user may not
+    /// write to the folder, and with [`ErrorKind::Install`] for a macOS program
+    /// outside an `.app` bundle, as under `cargo run`. To find out before offering the update, call
     /// [`UpdateEngine::check_location`].
     ///
     /// Until the restart, the old version runs on the new version's files. To

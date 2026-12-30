@@ -4,9 +4,9 @@ public key.
 
 To run it, clone the [repository] and use
 `cargo run -p gpui-updater-pre --example update_button`. On Linux the check then
-reports that no file matches, because OpenLogi publishes no `.tar.gz`. Click
-*Install* only in a packaged app: an update replaces the program that is
-running, and under `cargo run` that is the file in `target/`.
+reports that no file matches, because OpenLogi publishes no `.tar.gz`. Try
+*Install* in a packaged app. Under `cargo run`, macOS has no `.app` to replace,
+so it shows an error, and on Windows the `.msi` installs OpenLogi itself.
 
 [repository]: https://github.com/AprilNEA/gpui-updater
 

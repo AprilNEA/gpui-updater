@@ -297,9 +297,13 @@ pub fn current_install_root() -> Result<PathBuf> {
 /// that directory must be writable — except for a Windows `.msi`, which
 /// msiexec installs with its own elevation. On macOS an app that runs from
 /// an App Translocation path is rejected too: macOS runs a quarantined app
-/// from a randomized read-only copy until the user moves it.
+/// from a randomized read-only copy until the user moves it. So is a program
+/// outside an `.app` bundle, as under `cargo run`, because the update is a
+/// whole bundle.
 ///
 /// # Errors
+/// [`Error::Install`](crate::Error::Install) for a macOS `install_root` that is
+/// not an `.app` bundle,
 /// [`Error::Location`](crate::Error::Location) for an App Translocation path
 /// or a read-only volume (such as a mounted disk image), and
 /// [`Error::Permission`](crate::Error::Permission) when the user may not
@@ -315,6 +319,12 @@ pub fn check_location(install_root: &Path, artifact_name: &str) -> Result<()> {
             "the app runs from a read-only App Translocation copy; move it to /Applications and open it again"
                 .into(),
         ));
+    }
+    if cfg!(target_os = "macos") && install_root.extension().is_none_or(|e| e != "app") {
+        return Err(crate::Error::Install(format!(
+            "an update replaces an .app bundle, but the app runs from {}",
+            install_root.display()
+        )));
     }
     let installer_elevates =
         cfg!(target_os = "windows") && artifact_name.to_ascii_lowercase().ends_with(".msi");
@@ -392,6 +402,16 @@ mod location_tests {
         let err = check_location(root, "App.dmg").unwrap_err();
         assert!(matches!(err, Error::Location(_)), "{err:?}");
         assert_eq!(err.kind(), ErrorKind::Location);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn rejects_a_program_outside_an_app_bundle() {
+        // As under `cargo run`: the update would replace the file with a
+        // directory.
+        let dir = tempfile::tempdir().unwrap();
+        let err = check_location(&dir.path().join("debug/app"), "App.dmg").unwrap_err();
+        assert!(matches!(err, Error::Install(_)), "{err:?}");
     }
 
     #[cfg(unix)]
