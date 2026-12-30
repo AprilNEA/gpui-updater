@@ -51,7 +51,9 @@ To restart into the update instead, call [`StagedInstall::finish`] and launch
 its [`Installed::restart_path`]. Dropping the [`StagedInstall`] deletes the
 copy. An app that is killed or crashes does not install the update;
 [`remove_leftovers`] deletes the copy, and the next check offers the update
-again. The GPUI adapters do all of this in
+again. An `.msi` is also not installed when the app quits because Windows shuts
+down or logs the user off, which could interrupt msiexec after it removed the
+old version. The GPUI adapters do all of this in
 `Updater::download_and_install_on_quit`.
 
 # Install location

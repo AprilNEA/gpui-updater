@@ -207,8 +207,10 @@ impl StagedInstall {
     /// `<package>.log`.
     ///
     /// # Errors
-    /// As [`finish`](Self::finish). A failure of msiexec comes after the app
-    /// has exited and is only in its log.
+    /// As [`finish`](Self::finish), and for an `.msi` also
+    /// [`Error::Install`](crate::Error::Install) while Windows shuts down or
+    /// logs the user off, because that would interrupt msiexec. A failure of
+    /// msiexec comes after the app has exited and is only in its log.
     pub fn finish_on_quit(self) -> Result<()> {
         self.ensure_still_installed()?;
         self.staged.finish_on_quit()

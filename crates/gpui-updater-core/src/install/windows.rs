@@ -27,7 +27,9 @@
 //! the package's `CloseApplication` problem, as on a manual install). When the
 //! app quits for good, nothing spawns a restart path, so
 //! [`Staged::finish_on_quit`] itself starts msiexec, behind a process that
-//! waits for the app to exit.
+//! waits for the app to exit. It does not when the app quits because Windows
+//! ends the session: a major upgrade removes the old version first, so a
+//! shutdown in the middle of it can leave no version installed.
 //!
 //! Dispatch is on the **artifact's** extension, not the install root's: the
 //! artifact is what we're about to execute or copy, so it must prove its own
@@ -40,6 +42,8 @@ use std::fs;
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
 
 use super::stage_dir::StageDir;
 use super::{InstallOptions, Installed, MsiUi};
@@ -81,6 +85,9 @@ impl Staged {
     pub(crate) fn finish_on_quit(self) -> Result<()> {
         match self {
             Self::Exe { .. } => self.finish().map(drop),
+            Self::Msi { .. } if session_is_ending() => Err(Error::Install(
+                "Windows is ending the session, which would interrupt msiexec".into(),
+            )),
             Self::Msi { msi, ui, .. } => apply_msi_after_exit(&msi, ui),
         }
     }
@@ -217,6 +224,13 @@ fn apply_msi_after_exit(msi: &Path, ui: MsiUi) -> Result<()> {
         .map_err(|e| Error::install_io("could not start the MSI install", &e))?;
     std::mem::forget(child.stdin.take());
     Ok(())
+}
+
+/// Whether Windows is shutting down or logging the user off.
+#[expect(unsafe_code, reason = "std has no call for this")]
+fn session_is_ending() -> bool {
+    // SAFETY: `GetSystemMetrics` takes an integer and has no preconditions.
+    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
 }
 
 /// The Windows directory.

@@ -18,7 +18,7 @@ repository = "https://github.com/AprilNEA/gpui-updater"
 authors = ["AprilNEA <dev@aprilnea.me>"]
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }

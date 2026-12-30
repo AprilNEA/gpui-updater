@@ -37,6 +37,10 @@ thiserror = "2"
 tracing = "0.1"
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "json"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+# For `GetSystemMetrics`. The version that fs4 uses.
+windows-sys = { version = "0.101", features = ["Win32_UI_WindowsAndMessaging"] }
+
 [dev-dependencies]
 minisign = "0.7"
 tempfile = "3"

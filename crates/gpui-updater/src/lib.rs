@@ -347,8 +347,9 @@ impl Updater {
     /// The status becomes [`UpdateStatus::Staged`] once the update is ready
     /// next to the installed app, which stays unchanged until then.
     /// [`restart`](Self::restart) installs the update and relaunches into it
-    /// at once. Whatever makes GPUI quit the app installs the update; a crash
-    /// or `std::process::exit` does not, and the next check offers it again. Call
+    /// at once. Whatever makes GPUI quit the app installs the update, except that
+    /// a Windows shutdown or logoff does not install an `.msi`. A crash or
+    /// `std::process::exit` installs nothing. The next check then offers it again. Call
     /// [`UpdateEngine::remove_leftovers`] at startup to delete the copy that such
     /// a run leaves behind.
     ///
