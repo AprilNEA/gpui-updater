@@ -692,24 +692,23 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn dpkg_claims_a_system_program() {
-        if !Path::new("/usr/bin/dpkg-query").exists() {
+        // The package that owns a coreutils program differs between releases.
+        let program = Path::new("/usr/bin/dpkg-query");
+        if !program.exists() {
             eprintln!("skipped: no dpkg-query");
             return;
         }
-        let found = ownership(Path::new("/usr/bin/ls"), &OwnershipHints::new());
+        let found = ownership(program, &OwnershipHints::new());
         assert_eq!(
             found,
-            Ownership::managed(PackageManager::Apt, Some("coreutils".into()))
+            Ownership::managed(PackageManager::Apt, Some("dpkg".into()))
         );
         assert_eq!(
             found.update_command().as_deref(),
-            Some("sudo apt install --only-upgrade coreutils")
+            Some("sudo apt install --only-upgrade dpkg")
         );
         let off = OwnershipHints::new().query_package_database(false);
-        assert_eq!(
-            ownership(Path::new("/usr/bin/ls"), &off),
-            Ownership::SelfUpdate
-        );
+        assert_eq!(ownership(program, &off), Ownership::SelfUpdate);
     }
 
     #[test]
