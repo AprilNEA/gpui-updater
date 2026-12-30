@@ -251,7 +251,7 @@ async fn download_samples_progress_installs_and_releases_task(cx: &mut TestAppCo
     updater.update(cx, super::Updater::restart);
     let (path, arguments) = restart.await.unwrap();
     assert_eq!(path, Some(root.clone()));
-    assert!(arguments.is_empty());
+    assert_eq!(arguments, [] as [std::ffi::OsString; 0]);
     drop(updater);
     cx.update(|_| {});
     // Entity/task drop is not installation rollback.
