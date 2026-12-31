@@ -37,6 +37,10 @@ thiserror = "2"
 tracing = "0.1"
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "json"] }
 
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+# Swaps two directories in one step. The version that fs4 uses.
+rustix = { version = "1.1", features = ["fs"] }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 # For `GetSystemMetrics`. The version that fs4 uses.
 windows-sys = { version = "0.101", features = ["Win32_UI_WindowsAndMessaging"] }

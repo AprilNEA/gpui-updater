@@ -1,6 +1,7 @@
 //! macOS install strategy: mount a `.dmg` and swap the `.app` bundle in place.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -150,6 +151,38 @@ fn ditto(src: &Path, dst: &Path) -> Result<()> {
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
+    // On macOS 27.2, ditto exits 0 after "No space left on device" and leaves
+    // out the file that did not fit.
+    ensure_copied(src, dst).map_err(|e| {
+        Error::Install(format!(
+            "ditto left an incomplete copy ({e}): {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    })
+}
+
+/// Fail unless everything below `src` is below `dst` too, with the same type
+/// and, for files, the same size.
+fn ensure_copied(src: &Path, dst: &Path) -> io::Result<()> {
+    let incomplete = |why: &str| io::Error::other(format!("{}: {why}", dst.display()));
+    let wanted = fs::symlink_metadata(src)?;
+    let found = fs::symlink_metadata(dst).map_err(|e| incomplete(&e.to_string()))?;
+    if wanted.file_type() != found.file_type() {
+        return Err(incomplete("another type of file"));
+    }
+    if wanted.is_file() && wanted.len() != found.len() {
+        return Err(incomplete(&format!(
+            "{} of {} bytes",
+            found.len(),
+            wanted.len()
+        )));
+    }
+    if wanted.is_dir() {
+        for entry in fs::read_dir(src)? {
+            let name = entry?.file_name();
+            ensure_copied(&src.join(&name), &dst.join(&name))?;
+        }
+    }
     Ok(())
 }
 
@@ -228,6 +261,87 @@ mod tests {
         let left = fs::read_dir(work.join("Applications")).unwrap().count();
         assert_eq!(left, 1, "only the app is left");
 
+        let _ = fs::remove_dir_all(&work);
+    }
+
+    /// A volume of its own, detached on drop.
+    struct Volume(PathBuf);
+
+    impl Volume {
+        fn create(work: &Path, kind: &str, size: &str) -> Self {
+            let (image, mount) = (work.join("volume.dmg"), work.join("volume"));
+            fs::create_dir(&mount).unwrap();
+            let hdiutil = |args: &[&str], paths: &[&Path]| {
+                let status = Command::new("hdiutil").args(args).args(paths).status();
+                assert!(status.unwrap().success(), "hdiutil {args:?} failed");
+            };
+            hdiutil(&["create", "-quiet", "-fs", kind, "-size", size], &[&image]);
+            hdiutil(
+                &["attach", "-quiet", "-nobrowse", "-mountpoint"],
+                &[&mount, &image],
+            );
+            Self(mount)
+        }
+    }
+
+    impl Drop for Volume {
+        fn drop(&mut self) {
+            let _ = Command::new("hdiutil")
+                .args(["detach", "-quiet", "-force"])
+                .arg(&self.0)
+                .status();
+        }
+    }
+
+    #[test]
+    fn installs_on_file_systems_that_cannot_swap() {
+        for kind in ["HFS+", "ExFAT", "MS-DOS"] {
+            let work = private_temp_dir("gpui-updater-test").unwrap();
+            let payload = work.join("payload/Demo.app/Contents/MacOS");
+            fs::create_dir_all(&payload).unwrap();
+            fs::write(payload.join("demo"), "new").unwrap();
+
+            let volume = Volume::create(&work, kind, "40m");
+            let app_root = volume.0.join("Applications/Demo.app");
+            fs::create_dir_all(app_root.join("Contents/MacOS")).unwrap();
+            fs::write(app_root.join("Contents/MacOS/demo"), "old").unwrap();
+
+            install(&work.join("payload"), &app_root).unwrap();
+            let demo = fs::read_to_string(app_root.join("Contents/MacOS/demo")).unwrap();
+            assert_eq!(demo, "new", "{kind}");
+            // macOS keeps extended attributes in `._` files where the file
+            // system has none.
+            let left: Vec<_> = fs::read_dir(volume.0.join("Applications"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .filter(|name| !name.starts_with("._"))
+                .collect();
+            assert_eq!(left, ["Demo.app"], "{kind}");
+
+            drop(volume);
+            let _ = fs::remove_dir_all(&work);
+        }
+    }
+
+    #[test]
+    fn a_full_disk_fails_the_stage_and_keeps_the_app() {
+        let work = private_temp_dir("gpui-updater-test").unwrap();
+        let payload = work.join("payload/Demo.app/Contents/MacOS");
+        fs::create_dir_all(&payload).unwrap();
+        fs::write(payload.join("demo"), vec![7; 8_000_000]).unwrap();
+        fs::write(payload.join("helper"), "new").unwrap();
+
+        let volume = Volume::create(&work, "HFS+", "6m");
+        let app_root = volume.0.join("Demo.app");
+        fs::create_dir_all(app_root.join("Contents/MacOS")).unwrap();
+        fs::write(app_root.join("Contents/MacOS/demo"), "old").unwrap();
+
+        let result = install(&work.join("payload"), &app_root);
+        assert!(matches!(&result, Err(Error::Install(_))), "{result:?}");
+        let demo = fs::read_to_string(app_root.join("Contents/MacOS/demo")).unwrap();
+        assert_eq!(demo, "old");
+
+        drop(volume);
         let _ = fs::remove_dir_all(&work);
     }
 
