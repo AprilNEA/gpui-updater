@@ -186,10 +186,12 @@ pub(crate) fn accepts_rebuilt(install_root: &Path, artifact_name: &str) -> bool 
 /// Stage a verified `.msi`: write the apply script next to it and hand that
 /// back as the restart path. Nothing is installed until the app exits.
 fn stage_msi(msi: &Path, install_root: &Path, ui: MsiUi) -> Result<Staged> {
+    // Not named after the package: a version puts dots in that name, and
+    // security software blocks a script that seems to have two extensions.
+    let script = msi.with_file_name("apply-update.cmd");
     // The relaunch target is the current exe path: an upgrade MSI installs to
     // the same per-user folder, so the path stays valid and holds the new
     // binary once msiexec finishes.
-    let script = msi.with_extension("apply.cmd");
     fs::write(&script, apply_script(msi, install_root, ui)?)
         .map_err(|e| Error::install_io("could not stage MSI apply script", &e))?;
     Ok(Staged::Msi {
@@ -398,14 +400,17 @@ mod tests {
     #[test]
     fn msi_stages_an_apply_script_as_the_restart_path() {
         let dir = tempfile::tempdir().unwrap();
-        let msi = dir.path().join("App-v2.msi");
+        let msi = dir.path().join("App-v1.2.0-windows-x86_64.msi");
         fs::write(&msi, b"msi").unwrap();
         let root = dir.path().join("App.exe");
 
         let installed = install(&msi, &root, &InstallOptions::new()).unwrap();
 
         let script_path = installed.restart_path.unwrap();
-        assert_eq!(script_path, msi.with_extension("apply.cmd"));
+        assert_eq!(script_path.parent(), msi.parent());
+        // One extension only, although the package name has more dots.
+        let name = script_path.file_name().unwrap().to_str().unwrap();
+        assert_eq!(name.split_once('.').unwrap().1, "cmd", "{name}");
         let script = fs::read_to_string(script_path).unwrap();
         assert!(script.contains(&format!(
             "msiexec /i \"{}\" /passive /norestart /l*v \"{}\"",
